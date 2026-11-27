@@ -222,7 +222,7 @@ just wrote into the RETRO, and never generate a script to apply patches
 ## 7b) Efectividad (validación del usuario)
 <!-- Built from `python3 "${KURAKA_VAULT}/kuraka-ajuste.py" estado <root> --req <REQ> --json`
      (Phase 6.9 ledger, `ajustes/AJUSTES-<REQ>.md`). Never re-derived from memory. -->
-- Aceptación: `<primera-ronda | tras-N-rondas | sin-aceptacion | sin-registro>` · rondas: N · ajustes: N · faltó preguntar/hacer: N · pendientes: N
+- Aceptación: `<primera-ronda | con-ajustes | tras-N-rondas | delegada | sin-aceptacion | sin-registro>` · rondas: N · ajustes: N · faltó preguntar/hacer: N · pendientes: N
 
 | # | Tipo | Debió detectarlo | Pedido del usuario (textual) | Patch aplicado (capa del proyecto) |
 |---|------|------------------|------------------------------|------------------------------------|

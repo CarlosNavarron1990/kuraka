@@ -231,3 +231,18 @@ def test_a_too_short_stem_never_matches(tmp_path):
     proj = _project(tmp_path, req, "REQ-telemetry.json")
     rows = _archive(proj, tmp_path / "vault")
     assert rows[0]["telem"] is False
+
+
+def test_mode_is_normalized_to_a_fixed_set_and_the_raw_text_is_kept(tmp_path):
+    import json as _json
+    import kuraka_common as _kc
+    cases = {"Normal": "normal", "normal-reducido (1+2 combinadas)": "reduced", "reducido": "reduced",
+             "normal acotado": "normal", "ultra-ahorro-exception": "ultra-ahorro", "lite": "lite",
+             "minimo": "reduced", "retroactive": "retroactive", "algo raro": "", "": ""}
+    for raw, want in cases.items():
+        assert _kc.normalize_mode(raw) == want, raw
+    t = tmp_path / "x-telemetry.json"
+    t.write_text(_json.dumps({"mode": "normal-reducido (1+2 combinadas)", "size": "m",
+                              "runs": [{"agent": "po-analyst", "total_tokens": 10}]}))
+    m = _kc.cycle_metrics(t)
+    assert m["mode"] == "reduced" and m["mode_raw"].startswith("normal-reducido") and m["size"] == "M"

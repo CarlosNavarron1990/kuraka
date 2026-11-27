@@ -1598,7 +1598,7 @@ def _attach_ajustes(dest: Path, req: str, project: Path, docs_root: str) -> bool
 
 _REWORK_RE = re.compile(
     r"fix|delta|retry|re-?run|reintento|rework|retrabajo|round|ronda|iter", re.I)
-METRIC_KEYS = ("mode", "size", "invocaciones", "retrabajo", "tokens_total",
+METRIC_KEYS = ("mode", "mode_raw", "size", "invocaciones", "retrabajo", "tokens_total",
                "telemetria")
 
 
@@ -1706,11 +1706,32 @@ def is_rework_run(run: dict) -> bool:
     return bool(_REWORK_RE.search(label))
 
 
+CYCLE_MODES = ("normal", "reduced", "lite", "ultra-ahorro", "retroactive", "bootstrap", "brownfield")
+
+
+def normalize_mode(raw: str) -> str:
+    """One of CYCLE_MODES for the free text the orchestrator writes as `mode`
+    ("normal-reducido (1+2 combinadas)", "reducido", "normal acotado", "minimo"…:
+    37 spellings across 327 cycles, which made every per-mode comparison a
+    hand-normalization). Unknown text -> "" (the raw value stays in mode_raw)."""
+    t = str(raw or "").strip().lower()
+    if not t:
+        return ""
+    for needle, mode in (("ultra", "ultra-ahorro"), ("ahorro", "ultra-ahorro"), ("lite", "lite"),
+                         ("retro", "retroactive"), ("bootstrap", "bootstrap"),
+                         ("brownfield", "brownfield"), ("reduc", "reduced"),
+                         ("minim", "reduced"), ("mínim", "reduced"),
+                         ("normal", "normal"), ("full", "normal"), ("complet", "normal")):
+        if needle in t:
+            return mode
+    return ""
+
+
 def cycle_metrics(telemetry: "Path | None") -> dict:
     """mode / size / invocations / rework rounds / total tokens of one cycle,
     from its telemetry JSON. Missing file or unknown shape -> empty values, and
     `telemetria` says where the numbers came from (curada | hook | "")."""
-    out = {"mode": "", "size": "", "invocaciones": 0, "retrabajo": 0,
+    out = {"mode": "", "mode_raw": "", "size": "", "invocaciones": 0, "retrabajo": 0,
            "tokens_total": 0, "telemetria": ""}
     if telemetry is None or not telemetry.is_file():
         return out
@@ -1726,7 +1747,9 @@ def cycle_metrics(telemetry: "Path | None") -> dict:
     runs = [r for r in runs if isinstance(r, dict)
             and str(r.get("agent") or "") != "orchestrator"]
     out["telemetria"] = "hook" if data.get("source") == "hook-derived" else "curada"
-    out["mode"] = str(data.get("mode") or "").strip().lower()[:24]
+    raw = " ".join(str(data.get("mode") or "").split()).replace('"', "'")
+    out["mode"] = normalize_mode(raw)
+    out["mode_raw"] = raw[:60] if raw.lower() != out["mode"] else ""
     sizes = [str(r.get("size") or "").strip().upper()[:1] for r in runs]
     size = str(data.get("size") or "").strip().upper()[:1]
     if size not in ("S", "M", "L"):
@@ -1761,7 +1784,8 @@ def _attach_metrics(dest: Path) -> bool:
     lines = [l for l in text.splitlines()
              if not l.startswith(tuple(k + ":" for k in METRIC_KEYS))]
     if m["telemetria"]:
-        lines += [f'mode: "{m["mode"]}"', f'size: "{m["size"]}"',
+        lines += [f'mode: "{m["mode"]}"'] + ([f'mode_raw: "{m["mode_raw"]}"'] if m["mode_raw"] else [])
+        lines += [f'size: "{m["size"]}"',
                   f'invocaciones: {m["invocaciones"]}', f'retrabajo: {m["retrabajo"]}',
                   f'tokens_total: {m["tokens_total"]}', f'telemetria: "{m["telemetria"]}"']
     new = "\n".join(lines) + "\n"

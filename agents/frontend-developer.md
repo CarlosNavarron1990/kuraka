@@ -207,7 +207,7 @@ test plan's oracles (Phase 3.95, or by you first in Lite), and are LOCKED
   expected value from the plan / AC / business rule and cite it — never from
   what your code happens to return.
 - Before reporting: `python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify
-  <project-root> --req <REQ>` must exit 0; paste the line.
+  <project-root> --req <REQ> --all` must exit 0; paste the line.
 
 ## Prove the test (red before green)
 

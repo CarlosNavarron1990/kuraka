@@ -141,7 +141,8 @@ python3 kuraka-close.py <root> --list
 # plan's oracles; verify fails on any locked test changed without a user unlock.
 python3 kuraka-testlock.py lock <root> --req REQ <test files...>
 python3 kuraka-testlock.py verify|status <root> --req REQ
-python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --aprobado-por user
+python3 kuraka-testlock.py verify <root> --req REQ --all   # + the locks of every earlier cycle (what the gates run)
+python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --aprobado-por user --cita "<user's words>"
 
 # Structural eval harness (runs from a consumer project that has mounted the artifacts)
 cd <target-project> && python3 -m pytest tests/kuraka/ -v

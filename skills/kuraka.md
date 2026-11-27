@@ -369,6 +369,10 @@ greenfield project with a plan starts each cycle from the prompt of its next
 - Output: `${architecture.paths.docs_process_root}/REQ-{YYYYMMDD}-{ticket}-{slug}.md`
 - Content: scope IN/OUT, tables, endpoints, dependencies, risks, proposed stories.
 - Gate: REQ matches the authorized scope and has no unresolved blockers.
+- **Source on disk first:** a requirement the user PASTED (ticket text, e-mail,
+  exercise statement) is saved verbatim to
+  `${architecture.paths.docs_process_root}/sources/<REQ>-fuente.md` before the
+  agent is launched, and the prompt passes that PATH — never your digest of it.
 - **GATE0 PRECONDITION (HARD — runs before analyze-requirement):**
   `po-analyst` MUST run the `requirement-consistency-check` skill first.
   If it returns `BLOCKED`, STOP: turn each Blocker into an
@@ -545,8 +549,9 @@ that (it proves the test is sensitive, not that its expectation is right).
 A developer who believes one is wrong stops and reports `conflicto de
 especificación` with the plan line; the orchestrator asks the user; if the
 user agrees the test (and the plan row) change, record it with
-`kuraka-testlock.py unlock --file F --motivo "..." --aprobado-por user` and
-re-lock after the fix. Never relax a test to match the code silently.
+`kuraka-testlock.py unlock --file F --motivo "..." --aprobado-por user --cita
+"<the user's words>"` and re-lock after the fix (the script refuses any other
+approver). Never relax a test to match the code silently.
 
 ### Phase 4 — Implementation
 
@@ -592,8 +597,12 @@ not done until that command exits 0. (Source: kuraka-control LL-014 — an
 invalid cast rode green ~3 cycles because the gate ran the test runner only.)
 Gate 4 also requires: the locked acceptance tests of every implemented story
 GREEN, and `python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify <root> --req
-<REQ>` exit 0 (a locked test modified or deleted without an `unlock` record
-fails the gate).
+<REQ> --all` exit 0 (a locked test modified or deleted without an `unlock`
+record fails the gate — `--all` includes the locks of EARLIER cycles, which a
+formatter or refactor of this one can break unseen). If the project declares
+`workflow.pre_review_cmd` (its own conventions/format checker), run it on the
+diff here and record its exit: what it reports is fixed BEFORE Phase 5, not
+found by a reviewer.
 
 ### Phase 5 — Code Review
 - Agent: `code-reviewer` | Skill: `review-implementation`
@@ -603,7 +612,10 @@ fails the gate).
 - 6D framework: correctness, security, performance, maintainability,
   readability, tests.
 - Output: report with findings table by severity (BLOCKER / IMPORTANT /
-  MINOR / SUGGESTION / PRAISE).
+  MINOR / SUGGESTION / PRAISE). Review agents have no Write tool: the report
+  arrives in the hand-back and **the orchestrator persists it verbatim** at
+  `${architecture.paths.docs_process_root}/reviews/` (same for 5.5, migration
+  and 6.7 reports) — never ask a reviewer to write its own file.
 - Gate: BLOCKER and IMPORTANT resolved, AND scope fidelity confirmed — the
   set of changed functions equals the set the stories authorize as MODIFY,
   cited from a diff the reviewer ran (never from the developer's self-report).
@@ -615,7 +627,9 @@ fails the gate).
 - Scope: OWASP Top 10, secret scan, tenant isolation (if multi-tenant),
   auth per endpoint, GDPR (if applicable).
 - Vocabulary: CRITICAL / HIGH / MEDIUM / LOW / INFO.
-- Gate: no CRITICAL; HIGH explicitly accepted by the user.
+- Gate: no CRITICAL; HIGH explicitly accepted by the user. The fix of a
+  CRITICAL/HIGH goes back through the probe that reproduced it: re-run the
+  reviewer's reproduction on the fixed HEAD and paste its output.
 
 ### Phase 6 — Coverage gaps (CONDITIONAL)
 - Runs only when `validate-coverage` reports gaps against the plan or the plan
@@ -801,7 +815,11 @@ The ledger is written by a **script, never by hand** (zero tokens):
    the next round with `kuraka-ajuste.py ronda`. Back to step 1.
 4. **Close** only with the user's explicit acceptance:
    `kuraka-ajuste.py aceptar --req <REQ> [--nota "…"]`. If the user stops
-   without accepting, record why: `kuraka-ajuste.py cerrar --motivo "…"`.
+   without accepting, record why: `kuraka-ajuste.py cerrar --motivo "…"`. If
+   the user hands the validation back without trying it ("valida tú y haz el
+   merge"), record it as such — `aceptar --delegada "<their words>"` — and list
+   in the RETRO what nobody outside the cycle checked; it is never a first-pass
+   acceptance.
 5. **On acceptance, run Phase 7 IMMEDIATELY, in the same session.** Do not end
    the turn on "¡listo!": the 2026-11 store audit found ~100 cycles across
    projects left open without a RETRO because the session ended right after the

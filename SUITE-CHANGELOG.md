@@ -27,6 +27,63 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+### Tercer harvest — correcciones de medición y de gates (2026-11-27, rama `mejoras/harvest-2026-11`)
+
+Origen: 29 ciclos nuevos en 5 proyectos (editorialcesarvallejo, estimator-v2,
+guai-agents-platform-azure, possuite, sie-integraciones). Sin bump: se integra
+en la rama y se valida antes de fusionar.
+
+#### Corregido
+- **`find_ajustes` emparejaba por fecha o por fecha+ticket** (estimator-v2
+  FD-14, azure): dos REQ del mismo día y las rondas -R2/-R10 de un ticket
+  compartían libro; el `aceptar` de uno caía en el otro y ambos quedaban
+  `primera-ronda`. Ahora: nombre exacto o extensión en un límite `-`, y un
+  empate devuelve "sin libro".
+- **Etiqueta de aceptación con las rondas reales** (4 proyectos): era
+  `tras-{max(ronda, 2)}-rondas`. Vocabulario: `primera-ronda`, `con-ajustes`
+  (ajustes resueltos en la ronda 1), `tras-N-rondas`, `delegada`.
+- **`kuraka-close` atribuía al ciclo los agentes de otras sesiones del día**
+  (azure: 102 corridas y 14,6M en un ciclo de 6 y 675K): `kuraka-preflight`
+  registra `sessions` (`CLAUDE_CODE_SESSION_ID`) y el cierre filtra el
+  HOOK-LOG por ellas (`--session` para forzar). Sin marca de inicio y con
+  varias sesiones en la ventana, no deriva telemetría.
+- **`output_validate.py` validaba el transcript de la sesión padre**
+  (editorial F-42: 25 paradas para 17 entregas): lee `agent_transcript_path`
+  y juzga el `input.message` del último `SubagentHandback`.
+- **Detector de overrides** (possuite, camisassis: 485 de 510 archivos del
+  store eran ruido): fuera los packs que gobierna `skills-lock.json` y el
+  contenido anidado de un skill sin baseline; manifest e historial se
+  consultan para la forma plana y la de directorio del skill.
+- **`mode` en `meta.yaml`** normalizado a un conjunto fijo
+  (`kuraka_common.normalize_mode`; el texto libre queda en `mode_raw`).
+
+#### Añadido
+- **`kuraka-testlock.py verify --all`** (estimator-v2 FD-21, azure FD-37): los
+  gates verifican los locks de TODOS los ciclos; los que ya estaban rotos al
+  abrir el ciclo (`testlock_baseline` del preflight) se avisan sin bloquear.
+  `unlock` exige `--aprobado-por user` y `--cita`.
+- **`kuraka-ajuste.py aceptar --delegada "<frase>"`** (editorial F-35/F-45):
+  la validación que el usuario devuelve sin probar queda como `delegada` y
+  `kuraka-close` la avisa.
+- **`workflow.pre_review_cmd`** en el config-schema (azure FD-30, 5 retros):
+  checker mecánico del proyecto en el Gate 4, antes de la revisión.
+
+#### Cambiado (una línea cada uno)
+- `skills/kuraka.md`: el requisito pegado se guarda en `sources/` y se pasa la
+  ruta (estimator-v2 LL-016); el orquestador persiste los informes de los
+  revisores, que no tienen `Write` (3 proyectos); el arreglo de un
+  CRITICAL/HIGH vuelve a la sonda que lo reprodujo (editorial F-46).
+- `subagent-hygiene` §4: formateadores solo sobre los archivos propios.
+- `rules/23` §1: `git add -A` antes de mutar (possuite FD-9, editorial F-37).
+
+#### Pendiente (no hecho en esta rama)
+- Limpieza del store (overrides obsoletos de editorial, possuite/claude,
+  sie-v2 y los packs ya snapshotteados): borra datos y toca proyectos;
+  requiere confirmación.
+- `archive_cycles` crea un ciclo por nombre de RETRO: un RETRO duplicado con
+  otro nombre ocupa dos directorios (azure GUAI-3520 / -R2).
+- `sin-registro` sigue siendo aviso, no bloqueo, en `kuraka-close`.
+
 ### Tiempo de ciclo — los agentes de juicio escriben menos (2026-11-14)
 
 Origen: medición turno por turno de estimator-v2 S04/S05. El tiempo de un ciclo

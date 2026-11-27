@@ -169,7 +169,7 @@ run them every time, not only when told to.
   function under test, a snapshot taken from the new output) with no spec source
   is tautological: IMPORTANT, BLOCKER when it is the only coverage of an AC.
 - [ ] **Locked acceptance tests untouched** — run `python3
-  "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --req <REQ>`; any
+  "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --req <REQ> --all`; any
   locked test modified, skipped, loosened or deleted without an `unlock` record
   = **BLOCKER**. Also check the red-first evidence exists (3.95 report, or the L2
   red run in Lite).

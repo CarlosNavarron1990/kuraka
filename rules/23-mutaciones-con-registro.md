@@ -8,6 +8,9 @@ arbol roto al hacerla**.
 
 1. **Restaura con `git checkout --`, no con una copia en `/tmp`.** Una copia depende de que el
    comando termine. `git checkout` no depende de nada: el estado limpio ya esta en el indice.
+   **Solo si antes lo pusiste ahi:** `git add -A` del trabajo sin commitear ANTES de mutar. Sin
+   ese paso `git checkout --` restaura al ultimo commit y se lleva tu trabajo junto con la
+   mutacion.
 
 2. **Comprueba el arbol despues de mutar**, siempre, con `git status --porcelain` o `git diff`. La
    restauracion no se da por hecha: se verifica.

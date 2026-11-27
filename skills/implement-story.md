@@ -71,7 +71,7 @@ ${stack.backend.test_cmd}    # or ${stack.frontend.test_cmd}
 ```
 
 The story's locked acceptance tests must be GREEN, and
-`python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --req <REQ>`
+`python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --req <REQ> --all`
 must exit 0.
 
 ## Constraints

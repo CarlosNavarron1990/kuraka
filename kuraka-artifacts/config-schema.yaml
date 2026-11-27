@@ -286,6 +286,11 @@ workflow:
   #                  was proposed, and kuraka-backup.py ran.
   # commit_policy: orchestrator
 
+  # Optional. The project's own mechanical checker (conventions, format, size
+  # limits) to run on the cycle's diff at Gate 4, BEFORE the code review. What it
+  # reports is fixed by the developer, not discovered by a reviewer agent.
+  # pre_review_cmd: "scripts/check-normativas.sh --diff"
+
   # Optional. Branch PRs target (pr-writer, validar-pr). Omit to detect it
   # (`git symbolic-ref refs/remotes/origin/HEAD`, else main/master).
   # base_branch: develop

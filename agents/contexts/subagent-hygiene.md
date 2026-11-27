@@ -21,7 +21,9 @@ exists because a cycle broke without it (origins in parentheses).
    guard script; another left `scratchpad/` at the repo root).
 4. **Leave `git status` as you found it** except for the files your task
    declares. Before reporting, run `git status --porcelain` and list any extra
-   path you created; delete your own litter.
+   path you created; delete your own litter. Formatters and autofixers
+   (`ruff format`, `--fix`, `prettier --write`…) take the explicit paths of the
+   files YOU created or changed — never a directory.
 5. **Never finish with a background job running.** Wait for it (read its output
    file and exit code) or kill it and say so. A run that ends while its test
    suite still runs reports a result nobody measured.
