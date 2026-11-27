@@ -930,6 +930,9 @@ user) the main session IS the implementer, for the files it declared in advance
 and nothing else. That mode runs no phases and no gates, so this constraint
 does not apply to it — and it is never a way to bypass this constraint from
 inside a delegated cycle: switching modes mid-cycle is the user's call.
+The same holds for **Directo** (`kuraka-directo.md`, selected by the user): the
+main session implements the whole requirement and one independent reviewer
+checks the diff; it loads none of this workflow.
 
 *(Claude Code: enforced by harness — the `orchestrator_guard` PreToolUse hook
 blocks main-session writes under the configured code roots; the documented

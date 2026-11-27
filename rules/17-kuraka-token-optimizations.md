@@ -1,5 +1,10 @@
 ---
 description: Token-saving prompt patterns for orchestrating the Kuraka. Reduces cycle cost ~35% on low-risk changes without sacrificing rigor.
+paths:
+  - ".claude/skills/kuraka.md"
+  - ".claude/skills/kuraka-modes.md"
+  - ".claude/skills/kuraka-policies.md"
+  - ".claude/commands/kuraka.md"
 ---
 
 # Kuraka Token Optimizations

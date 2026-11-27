@@ -538,6 +538,10 @@ CODEX_SKILL_PLATFORM_OVERRIDE_FOR = {"kuraka", "kuraka-policies"}
 # helper is the only way to keep scope/check evidence). Cursor and Antigravity
 # have neither mechanism yet, so they do not receive the mode at all.
 SKILL_PLATFORMS = {"kuraka-ahorro": {"claude", "codex"},
+                   # Directo: the main session implements, enforced by the
+                   # orchestrator_guard exception and reviewed by a real
+                   # code-reviewer subagent — both Claude-only today.
+                   "kuraka-directo": {"claude"},
                    # validar-pr drives a blind `claude -p` reviewer and its gate is the
                    # Claude-only pr_gate hook: no enforceable contract elsewhere yet.
                    "validar-pr": {"claude"}}
@@ -1599,7 +1603,76 @@ def _attach_ajustes(dest: Path, req: str, project: Path, docs_root: str) -> bool
 _REWORK_RE = re.compile(
     r"fix|delta|retry|re-?run|reintento|rework|retrabajo|round|ronda|iter", re.I)
 METRIC_KEYS = ("mode", "mode_raw", "size", "invocaciones", "retrabajo", "tokens_total",
-               "telemetria")
+               "telemetria", "sesion_entrada", "sesion_cache_escritura",
+               "sesion_cache_lectura", "sesion_salida", "sesion_turnos")
+
+
+SESSION_SPEND_KEYS = ("input", "cache_write", "cache_read", "output", "turns")
+
+
+def session_transcripts(sessions: "list[str] | set[str]") -> list[Path]:
+    """Main-session transcripts (`<config>/projects/<slug>/<session>.jsonl`) for
+    the given Claude session ids, across every Claude config dir of this user
+    (`$CLAUDE_CONFIG_DIR`, `~/.claude`, `~/.claude-*`)."""
+    homes: list[Path] = []
+    env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if env:
+        homes.append(Path(env).expanduser())
+    home = Path.home()
+    homes.append(home / ".claude")
+    try:
+        homes += sorted(p for p in home.glob(".claude-*") if p.is_dir())
+    except OSError:
+        pass
+    out: list[Path] = []
+    for sid in sorted({str(s) for s in sessions if s}):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", sid):
+            continue
+        for h in homes:
+            try:
+                hits = sorted((h / "projects").glob(f"*/{sid}.jsonl"))
+            except OSError:
+                hits = []
+            for p in hits:
+                if p not in out:
+                    out.append(p)
+    return out
+
+
+def transcript_spend(paths: "list[Path]", since: "str | None" = None) -> dict:
+    """What the MAIN session (the orchestrator, or the executor in Directo)
+    spent: input / cache-write / cache-read / output tokens and turns, from the
+    transcript's own `usage` blocks (one per assistant message id), from
+    `since` on. This is real spend, not a context size — and it is the half of
+    a delegated cycle that no subagent telemetry ever showed."""
+    seen: dict[str, dict] = {}
+    for p in paths:
+        try:
+            fh = p.open(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                ts = str(row.get("timestamp") or "")
+                if since and ts and ts[:19] < since[:19]:
+                    continue
+                msg = row.get("message")
+                if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+                    seen[str(msg.get("id") or f"{p}:{len(seen)}")] = msg["usage"]
+    out = dict.fromkeys(SESSION_SPEND_KEYS, 0)
+    for u in seen.values():
+        out["input"] += int(u.get("input_tokens") or 0)
+        out["cache_write"] += int(u.get("cache_creation_input_tokens") or 0)
+        out["cache_read"] += int(u.get("cache_read_input_tokens") or 0)
+        out["output"] += int(u.get("output_tokens") or 0)
+    out["turns"] = len(seen)
+    return out
 
 
 def session_rows(rows: list[dict], sessions: "set[str] | list[str] | None") -> list[dict]:
@@ -1706,7 +1779,8 @@ def is_rework_run(run: dict) -> bool:
     return bool(_REWORK_RE.search(label))
 
 
-CYCLE_MODES = ("normal", "reduced", "lite", "ultra-ahorro", "retroactive", "bootstrap", "brownfield")
+CYCLE_MODES = ("normal", "reduced", "lite", "directo", "ultra-ahorro", "retroactive",
+               "bootstrap", "brownfield")
 
 
 def normalize_mode(raw: str) -> str:
@@ -1717,7 +1791,8 @@ def normalize_mode(raw: str) -> str:
     t = str(raw or "").strip().lower()
     if not t:
         return ""
-    for needle, mode in (("ultra", "ultra-ahorro"), ("ahorro", "ultra-ahorro"), ("lite", "lite"),
+    for needle, mode in (("ultra", "ultra-ahorro"), ("ahorro", "ultra-ahorro"),
+                         ("direct", "directo"), ("lite", "lite"),
                          ("retro", "retroactive"), ("bootstrap", "bootstrap"),
                          ("brownfield", "brownfield"), ("reduc", "reduced"),
                          ("minim", "reduced"), ("mínim", "reduced"),
@@ -1766,6 +1841,9 @@ def cycle_metrics(telemetry: "Path | None") -> dict:
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             total += int(v)
     out["tokens_total"] = total
+    main = data.get("main_session")
+    if isinstance(main, dict) and main.get("turns"):
+        out["sesion"] = {k: int(main.get(k) or 0) for k in SESSION_SPEND_KEYS}
     return out
 
 
@@ -1788,6 +1866,11 @@ def _attach_metrics(dest: Path) -> bool:
         lines += [f'size: "{m["size"]}"',
                   f'invocaciones: {m["invocaciones"]}', f'retrabajo: {m["retrabajo"]}',
                   f'tokens_total: {m["tokens_total"]}', f'telemetria: "{m["telemetria"]}"']
+        s = m.get("sesion")
+        if s:  # the main session's real spend (kuraka-close reads its transcript)
+            lines += [f'sesion_entrada: {s["input"]}', f'sesion_cache_escritura: {s["cache_write"]}',
+                      f'sesion_cache_lectura: {s["cache_read"]}', f'sesion_salida: {s["output"]}',
+                      f'sesion_turnos: {s["turns"]}']
     new = "\n".join(lines) + "\n"
     if new == text:
         return False

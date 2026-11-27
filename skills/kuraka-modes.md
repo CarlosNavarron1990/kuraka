@@ -346,6 +346,26 @@ expected (e.g., requires a new column):
 
 ---
 
+## Mode: Directo (one executor, one independent review)
+
+**Never proposed by the pipeline-building logic above — the user selects it.**
+Entry: `/kuraka-directo <requerimiento>`, `/kuraka <requerimiento> --modo
+directo`, or `workflow.default_mode: directo`. The full definition lives in
+`kuraka-directo.md`; this section only places it among the modes.
+
+The main session asks its questions in one batch, agrees the manual test
+scenarios with the user, implements the whole change itself and hands the diff
+to ONE `code-reviewer` run (plus security/migration reviewers by trigger); the
+user validates (6.9) and `kuraka-close` closes. No stories, test plan,
+schema-freeze document, developer subagents or final-auditor. Unlike Ultra
+Ahorro it has no size limit and it DOES have independent review; unlike the
+delegated modes the spec is one short document and the implementer holds the
+whole context. Introduced to be compared against the delegated cycle on real
+tickets (replay experiment 2026-11-27: equal quality at equal model, 6–18× less
+cost, n=3) — its results are not yet measured in production cycles.
+
+---
+
 ## Mode: Ultra Ahorro (direct execution, zero subagents)
 
 **This mode is never proposed by the pipeline-building logic above — the user

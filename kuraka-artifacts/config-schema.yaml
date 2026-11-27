@@ -243,6 +243,9 @@ workflow:
   #   ultra-ahorro — 0 agents. Direct implement+verify in the main session, no
   #                  independent review. Only choose it as the default when the
   #                  project knowingly accepts self-review (kuraka-ahorro.md).
+  #   directo      — 1 executor + 1 reviewer. The main session asks, implements
+  #                  the whole change and one independent reviewer checks the
+  #                  diff (kuraka-directo.md). Claude Code only.
   # Fase 5 (workflow restructure) will rebrand:
   #   normal → compliance, and introduce a new `standard` (4 phases) as default.
   default_mode: normal

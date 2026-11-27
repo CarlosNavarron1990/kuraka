@@ -24,6 +24,14 @@ session never inherits it; any status other than `active` revokes it at once.
 The exception is per file and per session — never a global allow-file — and it
 does not extend to shell writes, which the mode reviews in the final diff.
 
+Standing exception for the USER-SELECTED **Directo** mode
+(skills/kuraka-directo.md), where the main session implements the whole change
+and one reviewer subagent checks the diff: any write under the code roots is
+allowed while `.claude/directo/<REQ>.json` declares an `active` cycle bound to
+the calling session (same O_EXCL owner binding). It is per session, not per
+file — the mode's scope is a requirement, not a file list — and a status other
+than `active` revokes it at once.
+
 Fail-open: no kuraka.config.yaml, or no roots configured -> exit 0.
 """
 from __future__ import annotations
@@ -80,6 +88,46 @@ def _ultra_ahorro_allows(proj: Path, target: str, session: str) -> bool:
     return False
 
 
+DIRECTO_RE = re.compile(r"REQ-(?:LITE-)?\d{8}-[A-Za-z0-9_.-]{1,80}")
+
+
+def _bind(owner: Path, session: str) -> bool:
+    """Bind a cycle to the first session that writes; True if `session` owns it."""
+    try:
+        fd = os.open(owner, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"session_id": session}, fh)
+        return True
+    except FileExistsError:
+        try:
+            return json.loads(owner.read_text(encoding="utf-8")).get("session_id") == session
+        except Exception:
+            return False
+    except OSError:
+        return False
+
+
+def _directo_allows(proj: Path, session: str) -> bool:
+    """True when an ACTIVE Directo cycle is bound to `session`."""
+    if not session:
+        return False
+    root = proj / ".claude" / "directo"
+    if not root.is_dir():
+        return False
+    for decl in sorted(root.glob("*.json")):
+        try:
+            state = json.loads(decl.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        cycle = state.get("cycle_id")
+        if (state.get("mode") != "directo" or state.get("status") != "active"
+                or cycle != decl.stem or not DIRECTO_RE.fullmatch(str(cycle))):
+            continue
+        if _bind(root / f"{cycle}.owner", session):
+            return True
+    return False
+
+
 def main() -> int:
     try:
         data = json.load(sys.stdin)
@@ -131,6 +179,8 @@ def main() -> int:
     if _ultra_ahorro_allows(Path(os.path.realpath(proj)), real,
                             str(data.get("session_id") or "")):
         return 0  # user-selected Ultra Ahorro: declared file, bound session
+    if _directo_allows(Path(os.path.realpath(proj)), str(data.get("session_id") or "")):
+        return 0  # user-selected Directo: the session is the implementer
 
     marker = proj / ".claude" / "hooks" / "ALLOW-ORCH-WRITE"
     if marker.is_file():

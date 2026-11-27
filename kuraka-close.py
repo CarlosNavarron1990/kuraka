@@ -109,10 +109,11 @@ def settle_partial(runs: list) -> int:
     return n
 
 
-def derive_telemetry(req: str, runs: list, pre: dict) -> dict:
+def derive_telemetry(req: str, runs: list, pre: dict, main: "dict | None" = None) -> dict:
     return {
         "req_name": req, "mode": pre.get("mode", ""), "size": pre.get("size", ""),
         "source": "hook-derived",
+        **({"main_session": main} if main else {}),
         "note": "Generado por kuraka-close desde HOOK-LOG.jsonl: el orquestador no escribió "
                 "la telemetría curada. `phase` es null (el hook no la conoce).",
         "runs": [{
@@ -274,10 +275,22 @@ def main() -> int:
     costed = [r for r in hruns if r.get("total_tokens") is not None]
     lost = [r for r in hruns if r.get("lost")]
     curated = kc._find_telemetry(req, [telem_dir], retro or (root / docs_root / "x" / "y"))
+    # The main session's own spend, from its transcript: the orchestrator of a
+    # delegated cycle (about half its cost, invisible to subagent telemetry) or
+    # the executor in Directo. Only when the cycle's sessions are known.
+    main = None
+    known = [x for x in (args.session or pre.get("sessions") or []) if x]
+    if known and since:
+        spend = kc.transcript_spend(kc.session_transcripts(known), since=since)
+        if spend["turns"]:
+            main = spend
+            oks.append(f"sesión principal: {spend['turns']} turno(s) · salida {spend['output']:,} · "
+                       f"caché leída {spend['cache_read']:,} · caché escrita {spend['cache_write']:,}")
     if curated is None:
-        if costed:
+        if costed or main:
             out = telem_dir / f"{req}{kc.TELEMETRY_SUFFIX}"
-            out.write_text(json.dumps(derive_telemetry(req, hruns, pre), indent=2, ensure_ascii=False) + "\n",
+            telem_dir.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(derive_telemetry(req, hruns, pre, main), indent=2, ensure_ascii=False) + "\n",
                            encoding="utf-8")
             warns.append(f"telemetría curada ausente → derivada de HOOK-LOG ({len(hruns)} corrida(s), sin fase): {out.name}")
         else:
@@ -291,6 +304,9 @@ def main() -> int:
             if not data.get(k) and pre.get(k):
                 data[k] = pre[k]
                 touched = True
+        if main and data.get("main_session") != main:
+            data["main_session"] = main
+            touched = True
         if touched:
             curated.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         if pre and len(hruns) > len(cruns):

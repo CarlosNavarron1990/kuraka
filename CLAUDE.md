@@ -352,6 +352,21 @@ gets its `scripts/` bundle) is declared in `kuraka_common.SKILL_PLATFORMS` /
 `SKILL_ASSET_PLATFORMS` — the registry the mount and the manifest both read.
 Cursor and Antigravity get neither mechanism, so they do not receive the mode.
 
+**Directo (`skills/kuraka-directo.md`).** User-selected mode, Claude only
+(`SKILL_PLATFORMS`): the main session asks its questions in one batch, agrees
+the manual test scenarios, implements the whole change itself and hands the
+diff to ONE `code-reviewer` run (security/migration reviewers by trigger);
+6.9 and `kuraka-close` as usual. It sets no `model:` on purpose — the session's
+model writes the code. `orchestrator_guard` allows main-session writes under the
+code roots while `.claude/directo/<REQ>.json` declares an `active` cycle bound
+to the payload's `session_id` (per session, not per file). It exists to be
+compared against the delegated cycle on real tickets: the 2026-11-27 replay
+experiment (3 closed cycles re-run from their baselines, blind judge) found
+equal quality at equal model and 6–18× less cost, and that the model writing
+the code moved quality more than the process did. `kuraka-close` stamps the
+main session's real spend (`sesion_*` in `meta.yaml`, read from the session
+transcript) for every mode, so the two can be compared on the same numbers.
+
 **Telemetry is read at SubagentStop, not at launch.** Claude Code launches
 subagents in the background: the `PostToolUse` response is an `async_launched`
 ack with NO usage. `telemetry_append.py` therefore writes a `launch` row there

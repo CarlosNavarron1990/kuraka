@@ -1,6 +1,6 @@
 ---
 description: "Kuraka orchestrator: drive a full requirement through the gated multi-phase multi-agent dev workflow (PO analysis → story refinement → test planning → architect+schema-freeze → implementation → code/security review → tests/E2E/deploy-verify → final audit), scaling phases to the change's risk. The main entry point for any feature or change."
-argument-hint: "<requerimiento / ticket Jira / alcance> [— modo normal|reducido|lite|ultra-ahorro]"
+argument-hint: "<requerimiento / ticket Jira / alcance> [— modo normal|reducido|lite|directo|ultra-ahorro]"
 ---
 
 Act as the **Kuraka** development orchestrator for the requirement described in the arguments below.
@@ -17,12 +17,17 @@ Steps:
    first: loading the pipeline is exactly the cost that mode exists to avoid.
    The skill itself decides whether the task is eligible and says so if it is not.
 
+   **Directo short-circuit — same rule.** If `$ARGUMENTS` says `--modo directo`
+   (or `modo directo`), or `workflow.default_mode: directo` and the arguments
+   name no other mode, invoke the `kuraka-directo` skill with the requirement
+   and follow it instead of this command, without reading step 1's files.
+
 1. Read the orchestrator definition and its companion files, in this order:
    - `.claude/skills/kuraka.md` — main orchestrator (8-phase multi-agent workflow, plus subphases)
    - `.claude/skills/kuraka-modes.md` — how to scale the pipeline to the change's risk
    - `.claude/skills/kuraka-policies.md` — execution policies and gates
 
-2. Apply rule `.claude/rules/17-kuraka-token-optimizations.md` BEFORE launching any
+2. Read and apply rule `.claude/rules/17-kuraka-token-optimizations.md` BEFORE launching any
    subagent: evaluate the change surface (Rule 0), pick the minimum set of phases,
    announce the proposed pipeline with per-phase justification and the number of
    planned agent invocations (the cycle's budget), and request user confirmation

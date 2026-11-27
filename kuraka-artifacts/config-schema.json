@@ -244,7 +244,7 @@
         "default_mode": {
           "description": "Default workflow mode. Current values match kuraka-modes.md. 'ultra-ahorro' runs zero subagents and provides no independent review — only select it as a default when the project accepts self-review. Fase 5 will rebrand normal→compliance and introduce a new 4-phase 'standard' default.",
           "type": "string",
-          "enum": ["normal", "reduced", "lite", "retroactive", "compliance", "standard", "ultra-ahorro"]
+          "enum": ["normal", "reduced", "lite", "retroactive", "compliance", "standard", "ultra-ahorro", "directo"]
         },
         "ultra_ahorro": {
           "description": "Optional Ultra Ahorro tuning; omit to keep the framework defaults. The limits are scope-reevaluation thresholds, not automatic rejections. Zero subagents is an invariant of the mode and is not configurable here.",

@@ -1191,6 +1191,8 @@ def main() -> int:
             ".claude/.kuraka-mount-manifest.json",
             "# Ultra Ahorro per-cycle scope/baseline state (ephemeral, per session)",
             ".claude/ultra-ahorro/",
+            "# Directo per-cycle declaration + session binding (ephemeral)",
+            ".claude/directo/",
             "# Per-cycle telemetry JSONs (noise; the consolidated DASHBOARD.md is tracked)",
             "docs/process/agent-telemetry/*.json",
             "# Tool scratch dirs (never track)",

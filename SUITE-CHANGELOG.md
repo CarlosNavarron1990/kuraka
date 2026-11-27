@@ -76,6 +76,32 @@ en la rama y se valida antes de fusionar.
 - `subagent-hygiene` §4: formateadores solo sobre los archivos propios.
 - `rules/23` §1: `git add -A` antes de mutar (possuite FD-9, editorial F-37).
 
+#### Añadido — modo Directo con revisión (2026-11-27)
+- **`skills/kuraka-directo.md`** (solo Claude; `/kuraka-directo` o `/kuraka …
+  --modo directo`): la sesión principal pregunta en una sola tanda, acuerda los
+  escenarios de prueba manual, implementa todo el cambio y pasa el diff a UN
+  `code-reviewer` (seguridad y migraciones por disparador); 6.9 y `kuraka-close`
+  como siempre. Sin historias, plan de tests, freeze, developers ni
+  final-auditor. No fija `model:`: escribe el código el modelo de la sesión.
+  Origen: experimento de repetición de 3 ciclos cerrados (estimator-v2 S07/S08,
+  azure GUAI-3583) con juez ciego — a igual modelo, calidad equivalente y 6–18×
+  menos costo; el modelo que escribe el código movió la calidad más que el
+  proceso (n=3). El ciclo delegado no cambia: el modo existe para compararlos.
+- **`orchestrator_guard`**: excepción para un ciclo Directo activo
+  (`.claude/directo/<REQ>.json`), atada a la sesión.
+- **`kuraka-close` mide la sesión principal** (`sesion_entrada`,
+  `sesion_cache_escritura`, `sesion_cache_lectura`, `sesion_salida`,
+  `sesion_turnos` en `meta.yaml`), leída del transcript de las sesiones que
+  registró el preflight. Vale para todos los modos: el orquestador de un ciclo
+  delegado pesa cerca de la mitad del costo y ninguna telemetría lo mostraba.
+
+#### Cambiado — regla 17 con `paths:`
+- `rules/17` declara `paths:` (los skills y el comando del orquestador): sin
+  eso Claude Code la cargaba en CADA subagente (~7K tokens × invocación). El
+  comando `/kuraka` ahora dice «Read and apply». **A verificar en el piloto**
+  con `/context` dentro de un subagente: que la regla ya no aparezca y que el
+  orquestador la siga teniendo.
+
 #### Pendiente (no hecho en esta rama)
 - Limpieza del store (overrides obsoletos de editorial, possuite/claude,
   sie-v2 y los packs ya snapshotteados): borra datos y toca proyectos;
