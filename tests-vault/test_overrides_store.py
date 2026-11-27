@@ -253,3 +253,61 @@ def test_autodetection_prefers_the_most_recently_mounted_platform(tmp_path):
     recent = tmp_path / ".claude" / kc.MOUNT_MANIFEST_NAME
     os.utime(recent, (time.time() + 60, time.time() + 60))
     assert kc.detect_platform(tmp_path) == "claude"
+
+
+# --- third-party packs and the two shapes of a skill baseline ------------------
+
+def _custom_skill(project: Path, name: str, nested: bool = True) -> None:
+    d = project / ".claude" / "skills" / name
+    (d / "references").mkdir(parents=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: x\n---\n", encoding="utf-8")
+    if nested:
+        (d / "references" / "guide.md").write_text("# guide\n", encoding="utf-8")
+        (d / "LICENSE.txt").write_text("MIT\n", encoding="utf-8")
+
+
+def test_a_pack_owned_by_the_skills_lock_is_not_an_override(tmp_path):
+    """possuite: 318 of 319 'overrides' were the .md files of two third-party
+    packs installed by a skills manager."""
+    _custom_skill(tmp_path, "modern-web-guidance")
+    (tmp_path / "skills-lock.json").write_text(
+        '{"version": 1, "skills": {"modern-web-guidance": {"source": "x/y"}}}', encoding="utf-8")
+    assert kc.detect_overrides(tmp_path, VAULT, platform="claude") == []
+
+
+def test_a_custom_skill_keeps_its_skill_md_but_not_its_payload(tmp_path):
+    _custom_skill(tmp_path, "ops-del-proyecto")
+    assert kc.detect_overrides(tmp_path, VAULT, platform="claude") == [
+        Path("skills/ops-del-proyecto/SKILL.md")]
+
+
+def test_old_flat_version_mounted_as_skill_md_is_stale_not_tuned(tmp_path):
+    """An untouched OLD copy of skills/<n>.md living at skills/<n>/SKILL.md was
+    only compared against the history of the SKILL.md path, so it was
+    snapshotted as a tuning and pinned the project to that version."""
+    import subprocess
+    name = "run-audit"
+    flat, dirf = f"skills/{name}.md", f"skills/{name}/SKILL.md"
+    if not ((VAULT / flat).is_file() and (VAULT / dirf).is_file()):
+        import pytest
+        pytest.skip("run-audit ya no tiene las dos formas")
+
+    def versions(rel):
+        out = []
+        for c in subprocess.run(["git", "log", "--format=%H", "--", rel], cwd=VAULT,
+                                capture_output=True, text=True).stdout.split():
+            r = subprocess.run(["git", "show", f"{c}:{rel}"], cwd=VAULT, capture_output=True)
+            if r.returncode == 0:
+                out.append(r.stdout)
+        return out
+
+    dir_history = set(versions(dirf))
+    current = {(VAULT / flat).read_bytes(), (VAULT / dirf).read_bytes()}
+    old = [v for v in versions(flat) if v not in dir_history and v not in current]
+    if not old:
+        import pytest
+        pytest.skip("no hay una versión plana antigua distinta de la forma directorio")
+    dst = tmp_path / ".claude" / "skills" / name / "SKILL.md"
+    dst.parent.mkdir(parents=True)
+    dst.write_bytes(old[0])
+    assert kc.detect_overrides(tmp_path, VAULT, platform="claude") == []

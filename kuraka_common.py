@@ -899,6 +899,22 @@ def _is_codex_command_skill(platform: str, cat: str, rel: Path,
             and (vault / "commands" / f"{rel.parts[0]}.md").is_file())
 
 
+def third_party_skills(project: Path, platform: str) -> set[str]:
+    """Names of skill packs installed by a skills manager (`skills-lock.json` at
+    the project root or inside the platform dir). They are neither Kuraka's nor
+    the project's tuning: their owner is the lock file, which reinstalls them."""
+    names: set[str] = set()
+    for lock in (project / "skills-lock.json", project / platform_dirname(platform) / "skills-lock.json"):
+        try:
+            data = json.loads(lock.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        skills = data.get("skills") if isinstance(data, dict) else None
+        if isinstance(skills, dict):
+            names.update(str(k) for k in skills)
+    return names
+
+
 def detect_overrides(project: Path, vault: Path, platform: str = "claude") -> list[Path]:
     """Relative paths (as `<cat>/<rel>`) under platform/<cat>/ whose content differs
     from the vault baseline, or that don't exist in the vault at all (custom
@@ -925,6 +941,7 @@ def _detect_overrides(project: Path, vault: Path, platform: str) -> list[Path]:
     owned = project_owned_skills(tracked, p_name)
     non_claude = platform_key(platform) != "claude"
     plan_render = not non_claude and not claude_plan_is_identity(vault)
+    foreign = third_party_skills(project, platform)
     for cat in OVERRIDE_CATEGORIES:
         proj_cat = project / p_name / cat
         vault_cat = vault / cat
@@ -937,6 +954,16 @@ def _detect_overrides(project: Path, vault: Path, platform: str) -> list[Path]:
             if is_project_owned((Path(cat) / rel).as_posix(), p_name, tracked, owned):
                 continue
             canon = _skill_dir_canonical(cat, rel)
+            if cat == "skills" and len(rel.parts) >= 2 and not (vault_cat / rel.parts[0]).exists() \
+                    and not (vault_cat / (rel.parts[0] + ".md")).is_file():
+                # A skill DIRECTORY the vault does not ship. Its SKILL.md is a
+                # custom skill worth keeping — unless a skills manager owns the
+                # pack. Anything deeper (references/, rules/…) is the pack's own
+                # payload: snapshotting only its .md files stored 485 of the 510
+                # files of the override store (possuite, camisassis) and a
+                # restore would resurrect half a pack.
+                if rel.parts[0] in foreign or len(rel.parts) > 2:
+                    continue
             # A project skills/<n>/SKILL.md may come from EITHER the vault's
             # directory skill (skills/<n>/SKILL.md) or the flat transition copy
             # (skills/<n>.md) — the mount writes both shapes. Accept any of them
@@ -974,19 +1001,25 @@ def _detect_overrides(project: Path, vault: Path, platform: str) -> list[Path]:
                 continue  # mount artifact: a vault COMMAND published as a Codex
                           # skill by kuraka-export, not a project tuning
             base_rel = candidates[0] if candidates else (canon or rel)
-            base = vault_cat / base_rel
-            key = (Path(cat) / base_rel).as_posix()
-            if key in manifest and manifest[key] in proj_hashes:
+            # Every shape the baseline can have: the mount writes a skill both as
+            # skills/<n>/SKILL.md and as the flat skills/<n>.md, each with its own
+            # manifest key and its own git history. Checking only the first one
+            # left an untouched OLD copy reading as a tuning (possuite run-audit:
+            # its SKILL.md matched a committed version of the FLAT file), and a
+            # snapshotted stale copy pins the project to that version forever.
+            shapes = candidates or [base_rel]
+            if any((Path(cat) / vr).as_posix() in manifest
+                   and manifest[(Path(cat) / vr).as_posix()] in proj_hashes for vr in shapes):
                 continue  # untouched since mount
-            if base.exists():
+            if candidates:
                 # Not the current vault and not the mount baseline: it may still
                 # be an untouched copy of an OLDER vault version (stale, refresh
                 # on next mount) rather than a real tuning. Ask git history.
                 norm_hash = hashlib.sha256(
                     _normalize_legacy_format(proj_bytes)).hexdigest()
-                if _matches_vault_history(vault, key, proj_hash, norm_hash,
-                                          platform=platform, cat=cat,
-                                          vault_rel=base_rel):
+                if any(_matches_vault_history(vault, (Path(cat) / vr).as_posix(), proj_hash,
+                                              norm_hash, platform=platform, cat=cat,
+                                              vault_rel=vr) for vr in candidates):
                     continue
             out.append(Path(cat) / rel)
     return out

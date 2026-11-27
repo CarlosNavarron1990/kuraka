@@ -146,6 +146,49 @@ def test_output_validate_blocks_once_on_missing_confidence(tmp_path):
     assert r.returncode == 0
 
 
+def _agent_transcript(tmp_path: Path, name: str, handbacks: list, last_text: str = "seguimos") -> Path:
+    """Shape captured from a real Claude Code subagent: the report is the
+    `input.message` of a SubagentHandback tool call, not assistant text."""
+    t = tmp_path / name
+    lines = [{"type": "user", "message": {"role": "user", "content": "go"}}]
+    for i, m in enumerate(handbacks):
+        lines.append({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": f"t{i}", "name": "SubagentHandback", "input": {"message": m}}]}})
+    lines.append({"type": "assistant",
+                  "message": {"role": "assistant", "content": [{"type": "text", "text": last_text}]}})
+    t.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    return t
+
+
+def test_output_validate_reads_the_subagents_own_transcript_not_the_parents(tmp_path):
+    proj = _proj(tmp_path)
+    parent = _transcript(tmp_path, "el orquestador hablando, sin veredicto")
+    ok = _agent_transcript(tmp_path, "agent-ok.jsonl", ["**Verdict:** APPROVED\n## Confidence: HIGH"])
+    r = _run_hook("output_validate.py",
+                  {"agent_type": "code-reviewer", "agent_id": "h1", "transcript_path": str(parent),
+                   "agent_transcript_path": str(ok)}, proj)
+    assert r.returncode == 0, r.stderr
+
+
+def test_output_validate_judges_the_delivered_handback(tmp_path):
+    proj = _proj(tmp_path)
+    bad = _agent_transcript(tmp_path, "agent-bad.jsonl", ["**Verdict:** APPROVED, sin más"],
+                            last_text="## Confidence: HIGH")   # only the handback counts
+    payload = {"agent_type": "code-reviewer", "agent_id": "h2", "agent_transcript_path": str(bad)}
+    r = _run_hook("output_validate.py", payload, proj)
+    assert r.returncode == 2 and "Confidence" in r.stderr
+
+
+def test_a_nudge_before_delivery_does_not_exempt_the_delivery(tmp_path):
+    proj = _proj(tmp_path)
+    early = _agent_transcript(tmp_path, "agent-early.jsonl", [], last_text="lote 2 hecho, sigo")
+    payload = {"agent_type": "backend-developer", "agent_id": "h3", "agent_transcript_path": str(early)}
+    assert _run_hook("output_validate.py", payload, proj).returncode == 2   # stop without report
+    late = _agent_transcript(tmp_path, "agent-early.jsonl", ["hecho, todo verde"])
+    assert _run_hook("output_validate.py", payload, proj).returncode == 2   # the delivery IS judged
+    assert _run_hook("output_validate.py", payload, proj).returncode == 0   # once per kind
+
+
 def test_output_validate_passes_complete_report_and_unknown_agents(tmp_path):
     proj = _proj(tmp_path)
     tp = _transcript(tmp_path, "**Verdict:** APPROVED\n## Confidence\nHIGH")

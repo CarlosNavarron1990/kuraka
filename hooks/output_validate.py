@@ -38,8 +38,17 @@ REQUIRED: dict[str, list[str]] = {
 }
 
 
-def _last_assistant_text(transcript: Path) -> str:
-    text = ""
+HANDBACK_TOOL = "SubagentHandback"
+
+
+def _final_report(transcript: Path) -> "tuple[str, bool]":
+    """(text, delivered) of the SUBAGENT's own transcript.
+
+    Newer Claude Code makes a subagent deliver its report through a
+    `SubagentHandback` tool call (`input.message`), not as plain assistant
+    text; the last such call is the report, and `delivered` is True. Without
+    one, the last assistant text stands in for it (older harness)."""
+    text, handback = "", None
     try:
         with transcript.open(encoding="utf-8", errors="ignore") as f:
             for line in f:
@@ -48,18 +57,25 @@ def _last_assistant_text(transcript: Path) -> str:
                 except Exception:
                     continue
                 msg = obj.get("message") if isinstance(obj.get("message"), dict) else obj
-                if (obj.get("type") == "assistant" or msg.get("role") == "assistant"):
-                    content = msg.get("content")
-                    if isinstance(content, str):
-                        text = content
-                    elif isinstance(content, list):
-                        parts = [c.get("text", "") for c in content
-                                 if isinstance(c, dict) and c.get("type") == "text"]
-                        if parts:
-                            text = "\n".join(parts)
+                if not (obj.get("type") == "assistant" or msg.get("role") == "assistant"):
+                    continue
+                content = msg.get("content")
+                if isinstance(content, str):
+                    text = content
+                elif isinstance(content, list):
+                    parts = [c.get("text", "") for c in content
+                             if isinstance(c, dict) and c.get("type") == "text"]
+                    if parts:
+                        text = "\n".join(parts)
+                    for c in content:
+                        if (isinstance(c, dict) and c.get("type") == "tool_use"
+                                and c.get("name") == HANDBACK_TOOL):
+                            m = (c.get("input") or {}).get("message")
+                            if isinstance(m, str) and m.strip():
+                                handback = m
     except Exception:
-        return ""
-    return text
+        return "", False
+    return (handback, True) if handback is not None else (text, False)
 
 
 def main() -> int:
@@ -79,20 +95,28 @@ def main() -> int:
     if not (proj / "kuraka.config.yaml").is_file():
         return 0
 
-    # one-shot guard (belt and braces alongside stop_hook_active)
+    # The SUBAGENT's transcript. `transcript_path` is the parent session's: its
+    # last assistant text is the orchestrator's, so validating it asked agents
+    # for a Confidence line at every intermediate stop (editorial: 25 blocks
+    # for 17 deliveries). It stays only as a fallback for older payloads.
+    tp = data.get("agent_transcript_path") or data.get("transcript_path")
+    if not tp:
+        return 0
+    text, delivered = _final_report(Path(tp))
+    if not text and not data.get("agent_transcript_path"):
+        text = str(data.get("last_assistant_message") or "")
+    if not text:
+        return 0  # cannot judge — never block blind
+
+    # one-shot guard per kind of stop (belt and braces alongside
+    # stop_hook_active): a nudge spent on a stop WITHOUT a delivered report must
+    # not exempt the real delivery that comes later.
     agent_id = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("agent_id") or ""))
     marker = None
     if agent_id:
-        marker = proj / ".claude" / "hooks" / f".ov-{agent_id}"
+        marker = proj / ".claude" / "hooks" / f".ov-{agent_id}{'-hb' if delivered else ''}"
         if marker.is_file():
             return 0
-
-    tp = data.get("transcript_path")
-    if not tp:
-        return 0
-    text = _last_assistant_text(Path(tp))
-    if not text:
-        return 0  # cannot judge — never block blind
 
     missing = [s for s in req if s not in text]
     if not missing:
