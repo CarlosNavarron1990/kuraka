@@ -56,6 +56,45 @@ def test_first_pass_and_prefix_match(tmp_path):
     assert s["aceptacion"] == "primera-ronda" and s["aceptado"]
 
 
+def test_sibling_cycles_never_share_a_ledger(tmp_path):
+    """Two REQs of the same day (estimator-v2 S05/S06A) or two review rounds of
+    one ticket (azure GUAI-3520 base/-R10) must not resolve to each other's
+    ledger: the acceptance of one was landing in the other."""
+    root = _proj(tmp_path)
+    d = root / "docs/process/ajustes"
+    assert _run("aceptar", str(root), "--req", "REQ-20261115-S05-sesiones").returncode == 0
+    assert kc.find_ajustes("REQ-20261115-S06A-memoria", d) is None
+    assert _run("aceptar", str(root), "--req", "REQ-20261116-GUAI-3520-whatsapp").returncode == 0
+    assert kc.find_ajustes("REQ-20261116-GUAI-3520-R10", d) is None
+    # a prefix only counts at a `-` boundary
+    assert _run("aceptar", str(root), "--req", "REQ-20261117-S06").returncode == 0
+    assert kc.find_ajustes("REQ-20261117-S06B-stress", d) is None
+    assert kc.find_ajustes("REQ-20261117-S06-stress", d).name == "AJUSTES-REQ-20261117-S06.jsonl"
+    # a new cycle gets its OWN ledger instead of appending to the sibling's
+    assert _run("aceptar", str(root), "--req", "REQ-20261116-GUAI-3520-R10").returncode == 0
+    assert (d / "AJUSTES-REQ-20261116-GUAI-3520-R10.jsonl").is_file()
+    assert len(kc.read_ajustes_events(d / "AJUSTES-REQ-20261116-GUAI-3520-whatsapp.jsonl")) == 1
+
+
+def test_acceptance_labels_use_real_rounds(tmp_path):
+    assert kc.acceptance_label(0, 1) == "primera-ronda"
+    assert kc.acceptance_label(3, 1) == "con-ajustes"
+    assert kc.acceptance_label(0, 2) == "tras-2-rondas"
+    assert kc.acceptance_label(1, 3) == "tras-3-rondas"
+
+
+def test_delegated_validation_is_not_first_pass(tmp_path):
+    root = _proj(tmp_path)
+    req = "REQ-20261122-C14-demo"
+    r = _run("aceptar", str(root), "--req", req, "--delegada", "valida tu y has el merge directamente")
+    assert r.returncode == 0 and "DELEGADA" in r.stdout
+    s = json.loads(_run("estado", str(root), "--req", req, "--json").stdout)
+    assert s["aceptacion"] == "delegada" and s["aceptado"]
+    assert s["delegada"] == "valida tu y has el merge directamente"
+    md = (root / "docs/process/ajustes" / f"AJUSTES-{req}.md").read_text(encoding="utf-8")
+    assert "delegada" in md
+
+
 def test_no_ledger_is_sin_registro(tmp_path):
     root = _proj(tmp_path)
     s = json.loads(_run("estado", str(root), "--req", "REQ-20261114-Z-1", "--json").stdout)
@@ -88,7 +127,9 @@ def test_archive_copies_ledger_and_stamps_meta(tmp_path):
     dest = kc.cycles_dir(vault, "demo") / req
     assert (dest / "AJUSTES-REQ-20261114-ARC-1.jsonl").is_file()
     meta = (dest / "meta.yaml").read_text(encoding="utf-8")
-    assert 'aceptacion: "tras-2-rondas"' in meta
+    # one adjustment settled inside round 1: NOT "tras-2-rondas" (the label used
+    # to be max(ronda, 2), which lied about the number of rounds)
+    assert 'aceptacion: "con-ajustes"' in meta
     assert "ajustes_total: 1" in meta and "ajustes_falto: 1" in meta
     # second run is idempotent and keeps a single set of fields
     kc.archive_cycles(root, vault, "demo", "main", "docs/process", force=False)

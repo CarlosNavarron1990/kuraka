@@ -20,6 +20,7 @@ blocker, 2 = usage error. Standalone Python 3, no dependencies.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -33,6 +34,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kuraka_common as kc  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
 
 DEFAULT_VAULT = str(Path(__file__).resolve().parent)
 _PLACEHOLDER = re.compile(r"^(todo|tbd|fixme|n/?a|none|null|~|-+|<.*>|\.\.\.)?$", re.I)
@@ -379,6 +382,20 @@ def main() -> int:
         "branch": git["branch"], "baseline_git_head": git["head"], "baseline_migration_head": mig_head,
         "baseline": baseline, "checks": rep.checks,
     }
+    # The Claude session(s) the cycle runs in: kuraka-close windows the
+    # HOOK-LOG by them, so agents of another cycle running the same day are
+    # never billed to this one. Absent outside Claude Code.
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    report["sessions"] = [session] if session else []
+    # Locked tests of earlier cycles that are ALREADY broken: `kuraka-testlock
+    # verify --all` reports them as inherited instead of blaming this cycle.
+    try:
+        spec = importlib.util.spec_from_file_location("kuraka_testlock", HERE / "kuraka-testlock.py")
+        tl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tl)
+        report["testlock_baseline"] = tl.broken_everywhere(root)
+    except Exception:
+        report["testlock_baseline"] = []
 
     out_path = None
     if args.req:
@@ -394,6 +411,10 @@ def main() -> int:
                 report["size"] = report["size"] or prev.get("size", "")
                 report["baseline_git_head"] = prev.get("baseline_git_head") or report["baseline_git_head"]
                 report["reruns"] = int(prev.get("reruns") or 0) + 1
+                if "testlock_baseline" in prev:  # the baseline is the cycle's OPENING state
+                    report["testlock_baseline"] = prev["testlock_baseline"]
+                seen = [x for x in (prev.get("sessions") or []) if x]
+                report["sessions"] = seen + [x for x in report["sessions"] if x not in seen]
             except Exception:
                 pass
         out_path.parent.mkdir(parents=True, exist_ok=True)

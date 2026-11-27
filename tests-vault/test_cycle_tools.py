@@ -359,6 +359,61 @@ def test_close_derives_telemetry_from_the_hook_log_and_stamps_metrics(tmp_path):
     assert "cerrado · veredicto HIGH" in r.stdout
 
 
+def _retro_and_log(proj: Path, rows: list) -> Path:
+    dp = proj / "docs" / "process"
+    (dp / "agent-retrospectives").mkdir()
+    (dp / "agent-retrospectives" / f"RETRO-{REQ}.md").write_text("# retro\n\n## Confidence: HIGH\n")
+    (dp / "agent-telemetry").mkdir()
+    (dp / "agent-telemetry" / "HOOK-LOG.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    return dp
+
+
+def _two_session_rows() -> list:
+    def row(ts, ev, aid, agent, sess, **kw):
+        return {"ts": f"2099-01-01T00:{ts}:00+00:00", "event": ev, "agent_id": aid,
+                "agent": agent, "session_id": sess, **kw}
+    return [
+        row("00", "launch", "a1", "backend-developer", "mine"),
+        row("05", "stop", "a1", "backend-developer", "mine", total_tokens=150000, seq=1),
+        row("06", "launch", "b1", "po-analyst", "other"),
+        row("09", "stop", "b1", "po-analyst", "other", total_tokens=900000, seq=2),
+        row("10", "launch", "b2", "code-reviewer", "other"),
+        row("12", "stop", "b2", "code-reviewer", "other", total_tokens=700000, seq=3),
+    ]
+
+
+def test_close_only_bills_the_agents_of_the_cycles_own_session(tmp_path):
+    """Another cycle running the same day in another session writes to the same
+    HOOK-LOG. Its agents must not be stamped on this cycle (azure: 102 runs and
+    14.6M tokens on a cycle that had 6 runs and 675K)."""
+    store, proj = _store(tmp_path)
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "mine"}
+    r = subprocess.run([PY, str(VAULT / "kuraka-preflight.py"), str(proj), "--vault", str(store),
+                        "--req", REQ, "--mode", "lite", "--size", "S"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    pre = json.loads((proj / "docs/process/checkpoints" / f"PREFLIGHT-{REQ}.json").read_text())
+    assert pre["sessions"] == ["mine"]
+    _retro_and_log(proj, _two_session_rows())
+    r = _close(proj, store, "--req", REQ)
+    assert r.returncode == 0, r.stdout + r.stderr
+    meta = (store / "projects" / "app" / "cycles" / REQ / "meta.yaml").read_text()
+    assert "invocaciones: 1" in meta and "tokens_total: 150000" in meta
+    assert "varias sesiones" not in r.stdout
+
+
+def test_close_without_a_start_marker_does_not_derive_from_a_mixed_log(tmp_path):
+    store, proj = _store(tmp_path)
+    dp = _retro_and_log(proj, _two_session_rows())
+    r = _close(proj, store, "--req", REQ)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "varias sesiones" in r.stdout and "no se deriva telemetría" in r.stdout
+    assert not (dp / "agent-telemetry" / f"{REQ}-telemetry.json").exists()
+    # the user can still name the session
+    r = _close(proj, store, "--req", REQ, "--session", "other")
+    meta = (store / "projects" / "app" / "cycles" / REQ / "meta.yaml").read_text()
+    assert "invocaciones: 2" in meta and "tokens_total: 1600000" in meta
+
+
 def test_close_blocks_when_the_user_has_not_accepted(tmp_path):
     store, proj = _store(tmp_path)
     dp = proj / "docs" / "process"

@@ -74,6 +74,21 @@ def cycle_window(root: Path, docs_root: str, req: str) -> "tuple[str | None, dic
     return (f"{m.group(1)}-{m.group(2)}-{m.group(3)}T00:00:00+00:00" if m else None), pre
 
 
+def cycle_rows(rows: list, since: "str | None", pre: dict, forced: list) -> "tuple[list, str]":
+    """The HOOK-LOG rows of THIS cycle and how sure the attribution is:
+    `session` (filtered by the sessions the preflight recorded, or --session),
+    `single` (only one session wrote in the window), `mixed` (several sessions
+    and no way to tell them apart) or `none` (no start marker at all)."""
+    sessions = [x for x in (forced or pre.get("sessions") or []) if x]
+    if sessions:
+        return kc.session_rows(rows, sessions), "session"
+    if not since:
+        return [], "none"
+    inside = {r.get("session_id") for r in rows
+              if r.get("session_id") and str(r.get("ts") or "") >= since}
+    return rows, ("mixed" if len(inside) > 1 else "single")
+
+
 def settle_partial(runs: list) -> int:
     """Recompute the cost of runs the hook read before the transcript was
     complete (`partial`), now that the agent is long finished."""
@@ -143,6 +158,9 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="listar los ciclos abiertos")
     ap.add_argument("--abandonar", action="store_true", help="cerrar SIN RETRO, con motivo")
     ap.add_argument("--motivo", default="")
+    ap.add_argument("--session", action="append", default=[], metavar="ID",
+                    help="sesión de Claude del ciclo (repetible): limita el HOOK-LOG a ella. "
+                         "Por defecto, las que registró kuraka-preflight.")
     ap.add_argument("--sin-aceptacion", default="", metavar="MOTIVO",
                     help="cerrar aunque el usuario no haya aceptado (queda registrado)")
     ap.add_argument("--allow-incomplete-retro", action="store_true")
@@ -207,6 +225,9 @@ def main() -> int:
     aj = kc.ajustes_summary(kc.find_ajustes(req, root / docs_root / "ajustes"))
     if not aj.get("registro"):
         warns.append("sin registro de validación del usuario (fase 6.9 no corrida)")
+    elif aj.get("aceptado") and aj.get("delegada"):
+        warns.append(f"validación DELEGADA por el usuario («{aj['delegada']}»): nadie fuera del "
+                     "ciclo probó el resultado — no cuenta como aceptación en primera ronda")
     elif aj.get("aceptado"):
         oks.append(f"aceptado por el usuario · {aj.get('ajustes_total', 0)} ajuste(s), "
                    f"{aj.get('ajustes_falto', 0)} «faltó»")
@@ -223,7 +244,7 @@ def main() -> int:
 
     # 3. locked acceptance tests
     if (root / docs_root / "checkpoints" / f"TESTLOCK-{req}.json").is_file():
-        r = subprocess.run([sys.executable, str(HERE / "kuraka-testlock.py"), "verify", str(root), "--req", req],
+        r = subprocess.run([sys.executable, str(HERE / "kuraka-testlock.py"), "verify", str(root), "--req", req, "--all"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode == 0:
             oks.append("tests de aceptación bloqueados: intactos")
@@ -235,8 +256,20 @@ def main() -> int:
     # 4. telemetry: reconcile with / derive from the hook log
     telem_dir = root / docs_root / "agent-telemetry"
     since, pre = cycle_window(root, docs_root, req)
-    rows = kc.read_hook_log(telem_dir / "HOOK-LOG.jsonl")
-    hruns = kc.hook_runs(rows, since=since) if since else []
+    rows, attribution = cycle_rows(kc.read_hook_log(telem_dir / "HOOK-LOG.jsonl"), since, pre, args.session)
+    marked = bool(pre.get("started_at"))
+    # Several sessions wrote to the log since the cycle's start and nothing says
+    # which one is this cycle's. With a real start marker the window is still a
+    # usable upper bound (flagged); with only the REQ's date it is the whole day
+    # of every cycle, so nothing is derived from it.
+    usable = attribution in ("session", "single") or (attribution == "mixed" and marked)
+    hruns = kc.hook_runs(rows, since=since) if (since and usable) else []
+    if attribution == "mixed":
+        warns.append("HOOK-LOG con varias sesiones en la ventana del ciclo y sin sesión registrada: "
+                     + ("la telemetría puede incluir agentes de otro ciclo — pasá --session <id>"
+                        if marked else
+                        "no se deriva telemetría (sin PREFLIGHT el inicio es solo la fecha del REQ) — "
+                        "pasá --session <id>"))
     settle_partial(hruns)
     costed = [r for r in hruns if r.get("total_tokens") is not None]
     lost = [r for r in hruns if r.get("lost")]

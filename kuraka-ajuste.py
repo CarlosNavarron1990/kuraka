@@ -71,7 +71,8 @@ def _cell(v) -> str:
 def render_md(path: Path, req: str) -> Path:
     s = kc.ajustes_summary(path)
     out = path.with_suffix(".md")
-    first = "sí" if s["aceptacion"] == "primera-ronda" else "no"
+    first = {"primera-ronda": "sí", "delegada": "no — validación delegada por el usuario"}.get(
+        s["aceptacion"], "no")
     lines = [
         f"# Ajustes y efectividad — {req}",
         "",
@@ -129,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("aceptar", help="record the user's explicit acceptance")
     common(p)
     p.add_argument("--nota", default=None)
+    p.add_argument("--delegada", default=None, metavar="FRASE",
+                   help="the user did NOT try the result and handed the validation back "
+                        "(their words, verbatim). Recorded as `delegada`, never as first-pass.")
     p = sub.add_parser("cerrar", help="close WITHOUT acceptance (reason recorded)")
     common(p)
     p.add_argument("--motivo", required=True)
@@ -174,8 +178,14 @@ def main(argv: list[str] | None = None) -> int:
         if s["pendientes"]:
             print(f"⚠ {s['pendientes']} ajuste(s) sin resolver — se registra la aceptación igual "
                   f"(el RETRO lo mostrará)", file=sys.stderr)
-        _append(path, {"ev": "aceptar", "ronda": s["rondas"] or 1, "ts": _now(), "nota": a.nota})
-        msg = "aceptado por el usuario → corré la fase 7 AHORA (RETRO + kuraka-backup)"
+        ev = {"ev": "aceptar", "ronda": s["rondas"] or 1, "ts": _now(), "nota": a.nota}
+        if a.delegada and a.delegada.strip():
+            ev["delegada"] = a.delegada.strip()
+            msg = ("validación DELEGADA por el usuario (nadie fuera del ciclo probó el resultado) "
+                   "→ enumerá en el RETRO lo que nadie más revisó, y corré la fase 7")
+        else:
+            msg = "aceptado por el usuario → corré la fase 7 AHORA (RETRO + kuraka-backup)"
+        _append(path, ev)
     else:  # cerrar
         _append(path, {"ev": "cerrar", "motivo": a.motivo, "ts": _now()})
         msg = "cierre SIN aceptación registrado"

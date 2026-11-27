@@ -12,11 +12,21 @@ Storage: <docs_process_root>/checkpoints/TESTLOCK-<REQ>.json
 Usage:
     kuraka-testlock.py lock   <root> --req REQ <test files...>   # add/refresh entries
     kuraka-testlock.py verify <root> --req REQ                    # exit 1 on unapproved change
-    kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --aprobado-por user
+    kuraka-testlock.py verify <root> --req REQ --all              # + the locks of EVERY earlier cycle
+    kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." \\
+                              --aprobado-por user --cita "<the user's words>"
     kuraka-testlock.py status <root> --req REQ [--json]
 
 An `unlock` allows ONE file to change; re-run `lock` on it after the fix to
-re-arm it (that consumes the unlock).
+re-arm it (that consumes the unlock). Only the USER can approve one, and the
+record carries their words (`--cita`): an agent approving its own unlock is
+the bending this tool exists to stop.
+
+`--all` is what the gates run: a cycle that only verified its own lock let a
+formatter or a refactor rewrite the locked tests of an earlier cycle unseen
+(estimator-v2 S08 over S07; guai in three cycles). Locks already broken when
+the cycle opened (recorded by kuraka-preflight as `testlock_baseline`) are
+listed as a warning, not as this cycle's failure.
 """
 from __future__ import annotations
 
@@ -123,6 +133,53 @@ def check(root: Path, req: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def all_reqs(root: Path) -> list[str]:
+    d = root / kc.config_docs_root(root) / "checkpoints"
+    return sorted(p.stem[len("TESTLOCK-"):] for p in d.glob("TESTLOCK-*.json")
+                  if not p.name.startswith("._")) if d.is_dir() else []
+
+
+def broken_everywhere(root: Path) -> list[list[str]]:
+    """[[req, file, problem]] over every lock of the project (preflight baseline)."""
+    return [[r, rel, prob] for r in all_reqs(root) for rel, prob, _ in check(root, r)]
+
+
+def _baseline(root: Path, req: str) -> set[tuple[str, str]]:
+    p = root / kc.config_docs_root(root) / "checkpoints" / f"PREFLIGHT-{req}.json"
+    try:
+        rows = json.loads(p.read_text(encoding="utf-8")).get("testlock_baseline") or []
+    except (OSError, json.JSONDecodeError):
+        return set()
+    return {(str(r[0]), str(r[1])) for r in rows if isinstance(r, list) and len(r) >= 2}
+
+
+def cmd_verify_all(root: Path, req: str) -> int:
+    """Own lock (strict) + every other cycle's lock, minus what was already
+    broken when this cycle opened."""
+    rc = cmd_verify(root, req) if req else 0
+    known = _baseline(root, req) if req else set()
+    new, old = [], []
+    for other in all_reqs(root):
+        if other == req:
+            continue
+        for rel, prob, det in check(root, other):
+            (old if (other, rel) in known else new).append((other, rel, prob, det))
+    if old:
+        print(f"⚠️  {len(old)} test(s) bloqueados por ciclos anteriores ya estaban rotos al abrir este ciclo:")
+        for other, rel, prob, _ in old:
+            print(f"   · {rel} — {prob}  [{other}]")
+    if new:
+        print(f"❌ {len(new)} test(s) bloqueados por OTROS ciclos cambiados sin `unlock` aprobado:")
+        for other, rel, prob, det in new:
+            print(f"   · {rel} — {prob}  [{other}]" + (f"  ({det})" if det else ""))
+        print("   → restaurarlos, o con el OK del usuario: unlock --req <ese REQ> … --aprobado-por user --cita \"…\"")
+        return 1
+    if not old:
+        n = len([r for r in all_reqs(root) if r != req])
+        print(f"✅ locks de {n} ciclo(s) anterior(es): intactos")
+    return rc
+
+
 def cmd_verify(root: Path, req: str) -> int:
     data = _load(root, req)
     if not data.get("files"):
@@ -141,7 +198,16 @@ def cmd_verify(root: Path, req: str) -> int:
     return 1
 
 
-def cmd_unlock(root: Path, req: str, file: str, motivo: str, by: str) -> int:
+APPROVERS = ("user", "usuario")
+
+
+def cmd_unlock(root: Path, req: str, file: str, motivo: str, by: str, cita: str = "") -> int:
+    if by.strip().lower() not in APPROVERS:
+        print(f"❌ solo el usuario aprueba un unlock (--aprobado-por user), no «{by}»", file=sys.stderr)
+        return 1
+    if not cita.strip():
+        print("❌ --cita es obligatoria: las palabras del usuario que aprueban el cambio", file=sys.stderr)
+        return 1
     data = _load(root, req)
     rel = _rel(root, file)
     if rel not in data.get("files", {}):
@@ -151,7 +217,7 @@ def cmd_unlock(root: Path, req: str, file: str, motivo: str, by: str) -> int:
         print("❌ --motivo y --aprobado-por son obligatorios", file=sys.stderr)
         return 1
     data.setdefault("unlocks", []).append(
-        {"file": rel, "motivo": motivo, "aprobado_por": by, "at": _now()})
+        {"file": rel, "motivo": motivo, "aprobado_por": by, "cita": cita.strip(), "at": _now()})
     _save(root, req, data)
     print(f"🔓 {rel} desbloqueado ({by}: {motivo}). Re-bloquealo con `lock` tras el cambio.")
     return 0
@@ -181,13 +247,17 @@ def main(argv: "list[str] | None" = None) -> int:
     for name in ("lock", "verify", "unlock", "status"):
         sp = sub.add_parser(name)
         sp.add_argument("root")
-        sp.add_argument("--req", required=True)
+        sp.add_argument("--req", required=name != "verify", default="")
+        if name == "verify":
+            sp.add_argument("--all", action="store_true",
+                            help="también los locks de los demás ciclos del proyecto")
         if name == "lock":
             sp.add_argument("files", nargs="+")
         if name == "unlock":
             sp.add_argument("--file", required=True)
             sp.add_argument("--motivo", required=True)
             sp.add_argument("--aprobado-por", dest="by", required=True)
+            sp.add_argument("--cita", default="", help="palabras del usuario que aprueban el unlock")
         if name == "status":
             sp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -195,9 +265,13 @@ def main(argv: "list[str] | None" = None) -> int:
     if a.cmd == "lock":
         return cmd_lock(root, a.req, a.files)
     if a.cmd == "verify":
+        if a.all:
+            return cmd_verify_all(root, a.req)
+        if not a.req:
+            ap.error("verify necesita --req REQ o --all")
         return cmd_verify(root, a.req)
     if a.cmd == "unlock":
-        return cmd_unlock(root, a.req, a.file, a.motivo, a.by)
+        return cmd_unlock(root, a.req, a.file, a.motivo, a.by, a.cita)
     return cmd_status(root, a.req, a.json)
 
 

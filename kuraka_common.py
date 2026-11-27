@@ -1414,31 +1414,34 @@ def ajustes_dir(project: Path) -> Path:
     return project / config_docs_root(project) / "ajustes"
 
 
-def _req_key(name: str) -> str:
-    """REQ-YYYYMMDD-TICKET prefix used to pair a shortened ledger name with
-    the full REQ/RETRO stem (REQ-20261110-GUAI-3141-agenda-… -> REQ-20261110-GUAI-3141)."""
-    m = re.match(r"(REQ(?:-LITE)?-\d{8}-[A-Za-z]+-\d+|REQ(?:-LITE)?-\d{8})", name)
-    return m.group(1) if m else name
+def _req_extends(longer: str, shorter: str) -> bool:
+    """`longer` is `shorter` plus a `-suffix` (a shortened ledger name vs the
+    full REQ stem). A bare prefix is not enough: REQ-…-S06 must not pair with
+    REQ-…-S06A."""
+    return longer == shorter or longer.startswith(shorter + "-")
 
 
 def find_ajustes(req: str, directory: Path) -> "Path | None":
-    """AJUSTES-<REQ>.jsonl for `req` in `directory`: exact name first, then one
-    whose REQ is a prefix of the other, then the same REQ-date-ticket key."""
+    """AJUSTES-<REQ>.jsonl for `req` in `directory`: the exact name, else the
+    ONE ledger whose REQ extends (or is extended by) `req` at a `-` boundary.
+
+    There is no looser match on purpose. Pairing by date or by date+ticket
+    handed one cycle the ledger of a sibling (two REQs on the same day in
+    estimator-v2; the review rounds -R2/-R10 of one ticket in azure), so an
+    `aceptar` landed in the wrong ledger and both cycles read `primera-ronda`.
+    An ambiguous match returns None: no ledger beats the wrong ledger."""
     if not directory.is_dir():
         return None
     exact = directory / f"AJUSTES-{req}.jsonl"
     if exact.is_file():
         return exact
-    cands = sorted(p for p in directory.glob("AJUSTES-*.jsonl") if not p.name.startswith("._"))
+    cands = [p for p in sorted(directory.glob("AJUSTES-*.jsonl")) if not p.name.startswith("._")]
+    hits = []
     for p in cands:
         other = p.stem[len("AJUSTES-"):]
-        if req.startswith(other) or other.startswith(req):
-            return p
-    key = _req_key(req)
-    for p in cands:
-        if _req_key(p.stem[len("AJUSTES-"):]) == key:
-            return p
-    return None
+        if _req_extends(req, other) or _req_extends(other, req):
+            hits.append(p)
+    return hits[0] if len(hits) == 1 else None
 
 
 def read_ajustes_events(path: Path) -> list[dict]:
@@ -1458,6 +1461,16 @@ def read_ajustes_events(path: Path) -> list[dict]:
         if isinstance(ev, dict):
             out.append(ev)
     return out
+
+
+def acceptance_label(total: int, rondas: int) -> str:
+    """`primera-ronda` = accepted with nothing to adjust, in one round.
+    `con-ajustes` = adjustments, all settled inside round 1.
+    `tras-N-rondas` = the REAL number of rounds (it used to be max(ronda, 2),
+    which labelled a one-round cycle "tras-2-rondas")."""
+    if rondas >= 2:
+        return f"tras-{rondas}-rondas"
+    return "primera-ronda" if total == 0 else "con-ajustes"
 
 
 def ajustes_summary(path: "Path | None") -> dict:
@@ -1486,6 +1499,7 @@ def ajustes_summary(path: "Path | None") -> dict:
                 a["resuelto_ts"] = ev.get("ts")
         elif kind == "aceptar":
             aceptado = ev
+            ronda = max(ronda, int(ev.get("ronda") or ronda))
         elif kind == "cerrar":
             cierre = ev
     items = [ajustes[k] for k in sorted(ajustes)]
@@ -1498,11 +1512,18 @@ def ajustes_summary(path: "Path | None") -> dict:
         por_tipo[a.get("tipo", "?")] = por_tipo.get(a.get("tipo", "?"), 0) + 1
         d = a.get("debio") or "?"
         por_debio[d] = por_debio.get(d, 0) + 1
-    if aceptado:
-        label = "primera-ronda" if total == 0 else f"tras-{max(ronda, 2)}-rondas"
+    delegada = (aceptado or {}).get("delegada")
+    if aceptado and delegada:
+        # the user handed the validation back ("valida tú y haz el merge"):
+        # nobody outside the cycle tried the result, so it never counts as a
+        # first-pass acceptance.
+        label = "delegada"
+    elif aceptado:
+        label = acceptance_label(total, ronda)
     else:
         label = "sin-aceptacion"
     return {"registro": True, "aceptacion": label, "rondas": ronda,
+            "delegada": delegada or None,
             "ajustes_total": total, "ajustes_falto": falto, "pendientes": pend,
             "aceptado": bool(aceptado), "aceptado_ts": (aceptado or {}).get("ts"),
             "nota": (aceptado or {}).get("nota"),
@@ -1546,6 +1567,22 @@ _REWORK_RE = re.compile(
     r"fix|delta|retry|re-?run|reintento|rework|retrabajo|round|ronda|iter", re.I)
 METRIC_KEYS = ("mode", "size", "invocaciones", "retrabajo", "tokens_total",
                "telemetria")
+
+
+def session_rows(rows: list[dict], sessions: "set[str] | list[str] | None") -> list[dict]:
+    """HOOK-LOG rows that belong to the given Claude sessions.
+
+    One HOOK-LOG serves every session of the project, and several cycles can
+    run the same day, so a time window alone attributes the neighbours' agents
+    to this cycle (azure: 102 runs / 14.6M tokens stamped on a 6-run cycle).
+    A stop row is kept through its agent_id even if it carries another id.
+    Rows with no `session_id` (written by a pre-1.2 hook) pass through."""
+    wanted = {str(x) for x in (sessions or []) if x}
+    if not wanted:
+        return rows
+    ids = {r.get("agent_id") for r in rows if r.get("session_id") in wanted and r.get("agent_id")}
+    return [r for r in rows
+            if not r.get("session_id") or r.get("session_id") in wanted or r.get("agent_id") in ids]
 
 
 def read_hook_log(path: Path) -> list[dict]:
