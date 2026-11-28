@@ -107,13 +107,23 @@ def _bind(owner: Path, session: str) -> bool:
         return False
 
 
-def _directo_allows(proj: Path, session: str) -> bool:
-    """True when an ACTIVE Directo cycle is bound to `session`."""
+def _docs_root(cfg: str) -> str:
+    m = re.search(r"^\s*docs_process_root:\s*\"?([^\"\n#]+?)\"?\s*$", cfg, re.M)
+    return (m.group(1).strip().strip("/") if m else "") or "docs/process"
+
+
+def _directo_allows(proj: Path, session: str, cfg: str = "") -> "bool | str":
+    """True when an ACTIVE Directo cycle is bound to `session` AND was opened
+    with kuraka-preflight. An active cycle with no PREFLIGHT returns the string
+    "no-preflight": the first Directo cycle ran its preflight 22 minutes into
+    the work, with no test baseline, so the close under-counted its cost and
+    nobody knew what was already red."""
     if not session:
         return False
     root = proj / ".claude" / "directo"
     if not root.is_dir():
         return False
+    pending = False
     for decl in sorted(root.glob("*.json")):
         try:
             state = json.loads(decl.read_text(encoding="utf-8"))
@@ -123,9 +133,12 @@ def _directo_allows(proj: Path, session: str) -> bool:
         if (state.get("mode") != "directo" or state.get("status") != "active"
                 or cycle != decl.stem or not DIRECTO_RE.fullmatch(str(cycle))):
             continue
+        if not (proj / _docs_root(cfg) / "checkpoints" / f"PREFLIGHT-{cycle}.json").is_file():
+            pending = True
+            continue
         if _bind(root / f"{cycle}.owner", session):
             return True
-    return False
+    return "no-preflight" if pending else False
 
 
 def main() -> int:
@@ -179,8 +192,16 @@ def main() -> int:
     if _ultra_ahorro_allows(Path(os.path.realpath(proj)), real,
                             str(data.get("session_id") or "")):
         return 0  # user-selected Ultra Ahorro: declared file, bound session
-    if _directo_allows(Path(os.path.realpath(proj)), str(data.get("session_id") or "")):
+    directo = _directo_allows(Path(os.path.realpath(proj)), str(data.get("session_id") or ""), cfg)
+    if directo is True:
         return 0  # user-selected Directo: the session is the implementer
+    if directo == "no-preflight":
+        sys.stderr.write(
+            f"BLOCKED by Kuraka orchestrator-guard hook: the Directo cycle is declared but "
+            f"not OPENED — run `python3 \"$KURAKA_VAULT/kuraka-preflight.py\" <project-root> "
+            f"--req <REQ> --mode directo --size <S|M|L> --tests` first (skills/kuraka-directo.md "
+            f"§0). It records the session and the test baseline; code is written after it.\n")
+        return 2
 
     marker = proj / ".claude" / "hooks" / "ALLOW-ORCH-WRITE"
     if marker.is_file():

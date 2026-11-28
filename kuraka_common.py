@@ -1675,6 +1675,62 @@ def transcript_spend(paths: "list[Path]", since: "str | None" = None) -> dict:
     return out
 
 
+def session_context(paths: "list[Path]") -> "tuple[int, int]":
+    """(context tokens of the LAST assistant turn, assistant turns so far) of a
+    main-session transcript: how much the session re-reads on every turn from
+    now on. A cycle opened on top of an already loaded session pays that on each
+    of its turns (the first Directo cycle ran after a discovery + architecture
+    pass in the same session: ~420K per turn, 82% of its cost)."""
+    last, seen = 0, set()
+    for p in paths:
+        try:
+            fh = p.open(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                msg = row.get("message") if isinstance(row, dict) else None
+                if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+                    u = msg["usage"]
+                    seen.add(str(msg.get("id") or len(seen)))
+                    last = (int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0)
+                            + int(u.get("cache_read_input_tokens") or 0))
+    return last, len(seen)
+
+
+REVIEW_BLOCKING_RE = re.compile(r"\|\s*(?:\*\*)?(BLOCKER|CRITICAL)\b")
+REVIEW_AGENTS = ("code-reviewer", "security-reviewer", "migration-reviewer", "architect-reviewer")
+
+
+def blocking_reviews(reviews_dir: Path, req: str) -> dict:
+    """{agent: [report names]} for the persisted review reports of `req` whose
+    findings table has a BLOCKER / CRITICAL row. A report belongs to the cycle
+    when its name starts with the REQ or with its `REQ-date-ticket` head, and
+    names the agent. Second-pass reports (`-r2`) are listed like any other —
+    the caller compares against how many times each reviewer actually ran."""
+    out: dict[str, list[str]] = {}
+    if not reviews_dir.is_dir():
+        return out
+    head = "-".join(req.split("-")[:3])
+    for p in sorted(reviews_dir.glob("*.md")):
+        if p.name.startswith("._") or not (p.name.startswith(req) or p.name.startswith(head + "-")):
+            continue
+        agent = next((a for a in REVIEW_AGENTS if a in p.name), None)
+        if not agent:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if REVIEW_BLOCKING_RE.search(text):
+            out.setdefault(agent, []).append(p.name)
+    return out
+
+
 def session_rows(rows: list[dict], sessions: "set[str] | list[str] | None") -> list[dict]:
     """HOOK-LOG rows that belong to the given Claude sessions.
 

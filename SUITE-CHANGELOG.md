@@ -95,6 +95,24 @@ en la rama y se valida antes de fusionar.
   registró el preflight. Vale para todos los modos: el orquestador de un ciclo
   delegado pesa cerca de la mitad del costo y ninguna telemetría lo mostraba.
 
+#### Corregido — Directo tras su primer ciclo real (editorial C18, 2026-11-28)
+C18 (L, ~4.800 líneas) costó 14,3M ponderados frente a 25,2M de C16 delegado (M,
+~2.700 líneas), con aceptación en primera ronda. Tres reglas del modo dependían
+de la memoria del modelo y no se cumplieron; ahora las cumple un script:
+- **Preflight antes de escribir código**: `orchestrator_guard` niega la
+  excepción de Directo hasta que exista `PREFLIGHT-<REQ>.json` (C18 lo corrió
+  22 min tarde y sin línea base: el cierre midió 128K de salida de 252K reales).
+- **Segunda pasada tras un bloqueante**: `kuraka-close` no cierra un ciclo
+  Directo si un informe en `reviews/` trae una fila BLOCKER/CRITICAL y ese
+  revisor corrió una sola vez (`--sin-segunda-revision "motivo"` lo exime). En
+  C18 los arreglos de RLS y de la migración quedaron sin revisar.
+- **Gates antes de la revisión**: el skill los registra en la declaración
+  (`gates`) y el cierre avisa si faltan o hay alguno en rojo (los 3 bloqueantes
+  del revisor de código de C18 eran tests existentes rotos).
+- **Sesión cargada**: `kuraka-preflight --req` mide el contexto de la sesión y
+  avisa por encima de 150K (C18 corrió tras un discovery: ~420K por turno, 82%
+  del costo).
+
 #### Cambiado — regla 17 con `paths:`
 - `rules/17` declara `paths:` (los skills y el comando del orquestador): sin
   eso Claude Code la cargaba en CADA subagente (~7K tokens × invocación). El

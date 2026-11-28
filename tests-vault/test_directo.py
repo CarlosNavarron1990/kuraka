@@ -77,11 +77,28 @@ def project(tmp_path):
     return tmp_path
 
 
-def declare(project, filename=CYCLE, **overrides):
+def declare(project, filename=CYCLE, preflight=True, **overrides):
     state = {"schema_version": 1, "mode": "directo", "cycle_id": CYCLE,
              "status": "active", "objective": "x"}
     state.update(overrides)
     (project / ".claude" / "directo" / f"{filename}.json").write_text(json.dumps(state))
+    if preflight:
+        cp = project / "docs" / "process" / "checkpoints"
+        cp.mkdir(parents=True, exist_ok=True)
+        (cp / f"PREFLIGHT-{CYCLE}.json").write_text("{}")
+
+
+def test_a_declared_cycle_cannot_write_code_before_its_preflight(project):
+    """The first Directo cycle ran its preflight 22 minutes into the work."""
+    declare(project, preflight=False)
+    done = subprocess.run([sys.executable, str(GUARD)], text=True, capture_output=True,
+                          input=json.dumps({"session_id": "session-A", "cwd": str(project),
+                                            "tool_input": {"file_path": str(project / "backend/a.py")}}),
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)})
+    assert done.returncode == 2 and "kuraka-preflight.py" in done.stderr
+    assert not (project / ".claude" / "directo" / f"{CYCLE}.owner").exists()
+    declare(project)                                   # preflight ran
+    assert guard(project, "backend/a.py") == 0
 
 
 def guard(project, path, session="session-A", **extra):
@@ -179,3 +196,96 @@ def test_close_stamps_the_main_sessions_real_spend(tmp_path):
     meta = (store / "projects" / "app" / "cycles" / req / "meta.yaml").read_text()
     assert 'mode: "directo"' in meta and "sesion_turnos: 2" in meta
     assert "sesion_salida: 500" in meta and "sesion_cache_lectura: 100000" in meta
+
+
+# --- the two rules kuraka-close enforces for Directo ---------------------------
+
+def _directo_project(tmp_path, req):
+    store = tmp_path / "vault"
+    (store / "projects" / "app").mkdir(parents=True)
+    shutil.copy2(VAULT / "SUITE-VERSION", store / "SUITE-VERSION")
+    shutil.copytree(VAULT / "agents", store / "agents")
+    proj = tmp_path / "proj"
+    (proj / ".claude" / "agents").mkdir(parents=True)
+    (proj / ".claude" / "directo").mkdir()
+    (proj / "kuraka.config.yaml").write_text("project:\n  name: app\n")
+    kc.write_mount_manifest(proj, store, ("agents",), platform="claude")
+    (store / "projects" / "app" / "registry.md").write_text(f"---\nname: app\npath: {proj}\n---\n")
+    dp = proj / "docs" / "process"
+    for d in ("agent-retrospectives", "reviews", "agent-telemetry", "checkpoints"):
+        (dp / d).mkdir(parents=True)
+    (dp / f"{req}.md").write_text("# req\n")
+    (dp / "agent-retrospectives" / f"RETRO-{req}.md").write_text("# retro\n\n## Confidence: HIGH\n")
+    (dp / "checkpoints" / f"PREFLIGHT-{req}.json").write_text(json.dumps(
+        {"started_at": "2099-01-01T00:00:00+00:00", "mode": "directo", "size": "M", "sessions": ["s1"]}))
+    return store, proj, dp
+
+
+def _close(proj, store, req, *extra):
+    return subprocess.run([sys.executable, str(VAULT / "kuraka-close.py"), str(proj), "--vault", str(store),
+                           "--req", req, *extra], capture_output=True, text=True)
+
+
+def _run_rows(*agents):
+    rows = []
+    for i, agent in enumerate(agents):
+        rows.append({"ts": f"2099-01-01T00:0{i}:00+00:00", "event": "launch", "agent_id": f"a{i}",
+                     "agent": agent, "session_id": "s1"})
+        rows.append({"ts": f"2099-01-01T00:0{i}:30+00:00", "event": "stop", "agent_id": f"a{i}",
+                     "agent": agent, "session_id": "s1", "total_tokens": 1000, "seq": i})
+    return "\n".join(json.dumps(r) for r in rows) + "\n"
+
+
+def test_close_refuses_a_blocking_review_without_a_second_pass(tmp_path):
+    req = "REQ-20261127-C18-estructura-academica"
+    store, proj, dp = _directo_project(tmp_path, req)
+    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps(
+        {"mode": "directo", "cycle_id": req, "status": "closed",
+         "gates": [{"cmd": "make ci", "exit": 0}]}))
+    # named by the REQ head, as the first real cycle did
+    (dp / "reviews" / "REQ-20261127-C18-code-reviewer.md").write_text(
+        "| # | Sev | Where | What |\n|---|---|---|---|\n| 1 | BLOCKER | tests/x.py:58 | conteo viejo |\n")
+    (dp / "reviews" / "REQ-20261127-C18-security-reviewer.md").write_text(
+        "**Verdict:** APPROVED (sin CRITICAL ni HIGH)\n| 1 | MEDIUM | a.py | x |\n")
+    (dp / "agent-telemetry" / "HOOK-LOG.jsonl").write_text(_run_rows("code-reviewer", "security-reviewer"))
+    r = _close(proj, store, req, "--sin-aceptacion", "prueba")
+    assert r.returncode == 1 and "no hubo segunda pasada" in r.stdout
+    assert "security-reviewer reportó" not in r.stdout          # prose mentioning CRITICAL is not a finding
+    r = _close(proj, store, req, "--sin-aceptacion", "prueba", "--sin-segunda-revision", "lo asumo")
+    assert r.returncode == 0, r.stdout + r.stderr
+    # the reviewer ran twice -> satisfied without the waiver
+    (dp / "agent-telemetry" / "HOOK-LOG.jsonl").write_text(
+        _run_rows("code-reviewer", "security-reviewer", "code-reviewer"))
+    r = _close(proj, store, req, "--sin-aceptacion", "prueba")
+    assert r.returncode == 0 and "bloqueante con segunda pasada" in r.stdout
+
+
+def test_close_flags_a_review_launched_without_recorded_gates(tmp_path):
+    req = "REQ-20261128-C19-demo"
+    store, proj, dp = _directo_project(tmp_path, req)
+    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps(
+        {"mode": "directo", "cycle_id": req, "status": "closed"}))
+    r = _close(proj, store, req, "--sin-aceptacion", "prueba")
+    assert r.returncode == 0 and "no registra los gates" in r.stdout
+    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps(
+        {"mode": "directo", "cycle_id": req, "status": "closed", "gates": [{"cmd": "make ci", "exit": 2}]}))
+    assert "algún gate en rojo" in _close(proj, store, req, "--sin-aceptacion", "prueba").stdout
+
+
+def test_preflight_warns_when_the_session_is_already_heavy(tmp_path):
+    cfg = tmp_path / "claude-home"
+    (cfg / "projects" / "-p").mkdir(parents=True)
+    sid = "sess-heavy-0001"
+    (cfg / "projects" / "-p" / f"{sid}.jsonl").write_text(json.dumps(
+        {"timestamp": "2099-01-01T00:00:00Z", "type": "assistant",
+         "message": {"id": "m1", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20000,
+                                           "cache_read_input_tokens": 400000, "output_tokens": 5}}}) + "\n")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\nstack:\n  backend:\n"
+        f"    test_cmd: \"{sys.executable} -c pass\"\n    lint_cmd: \"{sys.executable} -c pass\"\n")
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": sid, "CLAUDE_CONFIG_DIR": str(cfg), "HOME": str(tmp_path)}
+    r = subprocess.run([sys.executable, str(VAULT / "kuraka-preflight.py"), str(proj), "--vault", str(tmp_path / "v"),
+                        "--req", "REQ-20261128-X", "--mode", "directo"], capture_output=True, text=True, env=env)
+    assert "~420K tokens de contexto" in r.stdout and "sesión nueva" in r.stdout

@@ -293,6 +293,25 @@ def check_migrations(root: Path, cfg: dict, rep: Report) -> str:
     return heads[0] if len(heads) == 1 else ""
 
 
+HEAVY_SESSION_TOKENS = 150_000
+
+
+def check_session(rep: Report) -> None:
+    """A cycle opened in a session that already carries a lot of context pays
+    that context again on every turn. Zero-cost check on the transcript."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    if not sid:
+        return
+    ctx, turns = kc.session_context(kc.session_transcripts([sid]))
+    if ctx >= HEAVY_SESSION_TOKENS:
+        rep.add("sesion", WARN,
+                f"la sesión ya carga ~{ctx // 1000}K tokens de contexto ({turns} turnos): cada turno del ciclo los relee",
+                "abrí una sesión nueva para este ciclo (el estado vive en docs/process, no en la conversación)",
+                context_tokens=ctx, turns=turns)
+    elif turns:
+        rep.add("sesion", OK, f"sesión liviana (~{ctx // 1000}K de contexto)")
+
+
 def check_doctor(vault: Path, root: Path, rep: Report) -> None:
     doctor = vault / "kuraka-doctor.py"
     if not doctor.is_file():
@@ -366,6 +385,8 @@ def main() -> int:
     check_docker(root, rep)
     mig_head = check_migrations(root, cfg, rep)
     check_doctor(vault, root, rep)
+    if args.req:
+        check_session(rep)
     baseline = []
     if args.tests or args.gates:
         kinds = ("test_cmd", "lint_cmd", "typecheck_cmd") if args.gates else ("test_cmd",)

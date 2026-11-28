@@ -162,6 +162,8 @@ def main() -> int:
     ap.add_argument("--session", action="append", default=[], metavar="ID",
                     help="sesión de Claude del ciclo (repetible): limita el HOOK-LOG a ella. "
                          "Por defecto, las que registró kuraka-preflight.")
+    ap.add_argument("--sin-segunda-revision", default="", metavar="MOTIVO",
+                    help="Directo: cerrar aunque una revisión con BLOCKER/CRITICAL no tuvo segunda pasada")
     ap.add_argument("--sin-aceptacion", default="", metavar="MOTIVO",
                     help="cerrar aunque el usuario no haya aceptado (queda registrado)")
     ap.add_argument("--allow-incomplete-retro", action="store_true")
@@ -314,6 +316,30 @@ def main() -> int:
                          f"— {len(hruns) - len(cruns)} sin contabilizar")
         else:
             oks.append(f"telemetría curada: {len(cruns)} corrida(s)")
+    # 5. Directo: the two rules the mode cannot afford to leave to memory.
+    decl = _read_json(root / ".claude" / "directo" / f"{req}.json")
+    if decl.get("mode") == "directo" or kc.normalize_mode(pre.get("mode", "")) == "directo":
+        gates = decl.get("gates")
+        if not (isinstance(gates, list) and gates):
+            warns.append("Directo: la declaración no registra los gates corridos ANTES de la revisión "
+                         "(`gates` en .claude/directo/<REQ>.json) — un bloqueante de revisión que es un "
+                         "test roto es un gate que no se corrió")
+        elif any(isinstance(g, dict) and g.get("exit") not in (0, "0") for g in gates):
+            warns.append("Directo: la revisión se lanzó con algún gate en rojo (ver `gates` de la declaración)")
+        ran: dict = {}
+        for r_ in hruns:
+            ran[str(r_.get("agent"))] = ran.get(str(r_.get("agent")), 0) + 1
+        for agent, reports in sorted(kc.blocking_reviews(root / docs_root / "reviews", req).items()):
+            if ran.get(agent, 0) >= 2 or len(reports) >= 2:
+                oks.append(f"{agent}: bloqueante con segunda pasada")
+                continue
+            msg = (f"{agent} reportó BLOCKER/CRITICAL ({reports[0]}) y no hubo segunda pasada: "
+                   "los arreglos quedaron sin revisar")
+            if args.sin_segunda_revision.strip():
+                warns.append(f"{msg} — aceptado: {args.sin_segunda_revision.strip()}")
+            else:
+                blockers.append(f"{msg} — relanzá el revisor sobre los hunks cambiados, o "
+                                "--sin-segunda-revision \"motivo\"")
     if lost:
         warns.append(f"{len(lost)} subagente(s) lanzado(s) que nunca terminaron: "
                      + ", ".join(sorted({str(r.get('agent')) for r in lost})))

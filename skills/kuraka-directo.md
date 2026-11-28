@@ -33,7 +33,14 @@ rules and conventions) keep applying.
 
 ## 0. Open the cycle
 
-`<REQ>` = `REQ-<YYYYMMDD>-<ticket-or-slug>`.
+**One cycle per session, and the session starts here.** If this session already
+did other work (a discovery, an architecture pass, another cycle), say so and
+recommend a fresh one before going on: every turn of the cycle would re-read
+that context (the preflight measures it and warns).
+
+`<REQ>` = `REQ-<YYYYMMDD>-<ticket-or-slug>`. The preflight is the FIRST action
+of the cycle, before any question or edit — the write guard refuses code edits
+until it exists.
 
 ```bash
 python3 "${KURAKA_VAULT}/kuraka-preflight.py" <project-root> --req <REQ> --mode directo --size <S|M|L> --tests
@@ -125,6 +132,18 @@ python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --all
 Then ONE self-review pass of the complete diff against every point of the REQ
 and every scenario; fix what you find and re-run the affected gates.
 
+**Every gate is green before §4**, the full suites included — not only the
+tests of what you wrote: a change to shared data (permissions, catalogues,
+seeds) breaks tests elsewhere. Record what you ran in the declaration
+(`.claude/directo/<REQ>.json`), each with its literal exit code:
+
+```json
+"gates": [{"cmd": "make backend-test", "exit": 0}, {"cmd": "make frontend-test", "exit": 0}]
+```
+
+A reviewer that reports a failing test as a BLOCKER did a gate's job at a
+reviewer's price; `kuraka-close` flags a cycle whose review ran without them.
+
 ## 4. Independent review
 
 Launch `code-reviewer` ONCE on the final diff (exact `subagent_type`, no
@@ -133,13 +152,17 @@ Add `security-reviewer` only if the change touches auth/permissions, personal
 data, money, crypto or an external provider, and `migration-reviewer` only if
 there is a migration — in the same message, so they run in parallel.
 
-Persist each report verbatim under
-`${architecture.paths.docs_process_root}/reviews/` (reviewers have no Write
-tool). Fix every BLOCKER / IMPORTANT / CRITICAL / HIGH yourself, re-run the
-gates, and re-run the reviewer's reproduction for a CRITICAL/HIGH. A second
-review pass happens only if the first had a BLOCKER or CRITICAL, and only over
-the hunks that changed. Two rounds maximum, then the open findings go to the
-user.
+Persist each report verbatim as
+`${architecture.paths.docs_process_root}/reviews/<REQ>-<agent>.md` (reviewers
+have no Write tool; a second pass is `<REQ>-<agent>-r2.md`). Fix every BLOCKER
+/ IMPORTANT / CRITICAL / HIGH yourself, re-run the gates, and re-run the
+reviewer's reproduction for a CRITICAL/HIGH.
+
+**A first pass with a BLOCKER or CRITICAL gets a second pass** by the same
+reviewer, over the hunks that changed since — fixes nobody read are the
+unreviewed code of the cycle. `kuraka-close` refuses to close without it
+(`--sin-segunda-revision "motivo"` is the user's waiver, not yours). Two rounds
+maximum, then the open findings go to the user.
 
 ## 5. The user validates
 
