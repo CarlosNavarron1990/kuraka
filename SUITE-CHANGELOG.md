@@ -113,6 +113,34 @@ de la memoria del modelo y no se cumplieron; ahora las cumple un script:
   avisa por encima de 150K (C18 corrió tras un discovery: ~420K por turno, 82%
   del costo).
 
+#### Añadido — Directo: oficio por capa, gates medidos, chequeo previo a la PR y modo de ronda (2026-11-28)
+Origen: el hueco de oficio que dejó el modo, y el análisis de 400 PRs de
+guai-agents-platform-azure (clasificadas una por una las observaciones de #366,
+#378 y #394 y de seis PRs de otros autores). Dato central: el 60% de las
+observaciones de las dos PRs con más rondas (12 y 8) eran sobre código escrito
+DURANTE la revisión; por línea, esas PRs reciben menos observaciones que el resto.
+- **`kuraka-oficio.py`** — lista qué leer antes de implementar según las capas
+  tocadas: reglas del developer, añadidos del proyecto para ese agente, lecciones
+  que le aplican, convenciones y checks del revisor. Directo no cargaba nada de
+  eso (editorial: 65 archivos, ~53K tokens, una vez por ciclo).
+- **`kuraka-gates.py`** — corre los gates del config + `workflow.pre_review_cmd`
+  y escribe `checkpoints/GATES-<REQ>.json`. `kuraka-close` lee ese archivo; los
+  gates tecleados por el modelo quedan como respaldo y se avisan.
+- **`kuraka-prcheck.py`** — antes de pedir revisión humana: tamaño y tickets
+  mezclados, crecimiento desde que se pidió revisión (`--marcar-revision`),
+  restos del proceso en las líneas añadidas y en la descripción, cabezas de
+  migración y choques con las PRs abiertas (`--prs`). Sobre la rama GUAI-3647
+  marcó 11.359 líneas y 55 restos.
+- **`skills/kuraka-ronda.md`** (solo Claude; `/kuraka-ronda` o `--modo ronda`) —
+  responder una revisión humana: tabla observación → decisión acordada una vez,
+  arreglo mínimo con test en rojo, sin refactors ni alcance nuevo, revisión
+  independiente del delta SIEMPRE, y `kuraka-prcheck` antes de subir.
+- **`skills/kuraka-directo.md`**: paso de oficio; decisiones de negocio ya
+  tomadas como tabla `decisión → dónde se cumple`; un asunto por PR; concurrencia
+  diseñada una vez y probada con dos sesiones; nada del proceso en el código;
+  `e2e-tester` si hay pantallas; alcance congelado al pedir revisión.
+- `config-schema`: `workflow.pr.max_lines`; `pre_review_cmd` también en el JSON.
+
 #### Cambiado — regla 17 con `paths:`
 - `rules/17` declara `paths:` (los skills y el comando del orquestador): sin
   eso Claude Code la cargaba en CADA subagente (~7K tokens × invocación). El

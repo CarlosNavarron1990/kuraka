@@ -260,16 +260,26 @@ def test_close_refuses_a_blocking_review_without_a_second_pass(tmp_path):
     assert r.returncode == 0 and "bloqueante con segunda pasada" in r.stdout
 
 
-def test_close_flags_a_review_launched_without_recorded_gates(tmp_path):
+def test_close_reads_the_gates_a_script_measured_not_the_ones_typed(tmp_path):
     req = "REQ-20261128-C19-demo"
     store, proj, dp = _directo_project(tmp_path, req)
-    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps(
-        {"mode": "directo", "cycle_id": req, "status": "closed"}))
+    decl = proj / ".claude" / "directo" / f"{req}.json"
+    decl.write_text(json.dumps({"mode": "directo", "cycle_id": req, "status": "closed"}))
     r = _close(proj, store, req, "--sin-aceptacion", "prueba")
-    assert r.returncode == 0 and "no registra los gates" in r.stdout
-    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps(
-        {"mode": "directo", "cycle_id": req, "status": "closed", "gates": [{"cmd": "make ci", "exit": 2}]}))
-    assert "algún gate en rojo" in _close(proj, store, req, "--sin-aceptacion", "prueba").stdout
+    assert r.returncode == 0 and "no hay registro de gates" in r.stdout
+    # typed by the model: accepted only as a fallback, and said so
+    decl.write_text(json.dumps({"mode": "directo", "cycle_id": req, "status": "closed",
+                                "gates": [{"cmd": "make ci", "exit": 0}]}))
+    assert "declarados a mano" in _close(proj, store, req, "--sin-aceptacion", "prueba").stdout
+    # measured by kuraka-gates: red wins over whatever the declaration says
+    (dp / "checkpoints" / f"GATES-{req}.json").write_text(json.dumps(
+        {"req": req, "ran_at": "2099-01-01T00:00:00+00:00", "green": False,
+         "gates": [{"gate": "backend.test_cmd", "cmd": "make t", "exit": 2}]}))
+    assert "alguno en ROJO" in _close(proj, store, req, "--sin-aceptacion", "prueba").stdout
+    (dp / "checkpoints" / f"GATES-{req}.json").write_text(json.dumps(
+        {"req": req, "ran_at": "2099-01-01T00:00:00+00:00", "green": True,
+         "gates": [{"gate": "backend.test_cmd", "cmd": "make t", "exit": 0}]}))
+    assert "gates medidos en verde (1)" in _close(proj, store, req, "--sin-aceptacion", "prueba").stdout
 
 
 def test_preflight_warns_when_the_session_is_already_heavy(tmp_path):

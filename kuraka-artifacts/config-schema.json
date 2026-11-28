@@ -271,6 +271,18 @@
           "enum": ["orchestrator", "user"],
           "default": "orchestrator"
         },
+        "pre_review_cmd": {
+          "description": "Optional. The project's own mechanical checker, run on the cycle's diff by kuraka-gates before the code review.",
+          "type": "string"
+        },
+        "pr": {
+          "description": "Optional pull-request limits read by kuraka-prcheck.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_lines": {"description": "Ceiling of added lines for one PR (default 3000).", "type": "integer", "minimum": 1}
+          }
+        },
         "base_branch": {
           "description": "Branch PRs target (pr-writer, validar-pr). Omit to detect from origin/HEAD, else main/master.",
           "type": "string"

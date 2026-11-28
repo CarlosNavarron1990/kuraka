@@ -1,0 +1,168 @@
+"""kuraka-gates, kuraka-oficio, kuraka-prcheck and the review-round mode."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+VAULT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(VAULT))
+import kuraka_common as kc  # noqa: E402
+
+PY = sys.executable
+
+
+def run(script: str, *args: str, cwd=None):
+    return subprocess.run([PY, str(VAULT / script), *args], capture_output=True, text=True, cwd=cwd)
+
+
+def git(root: Path, *args: str) -> str:
+    r = subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", *args],
+                       cwd=root, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def project(tmp_path: Path, test="-c pass", lint="-c pass", extra="") -> Path:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\nstack:\n  backend:\n"
+        f"    test_cmd: \"{PY} {test}\"\n    lint_cmd: \"{PY} {lint}\"\n"
+        "  database:\n    migration_tool: alembic\n"
+        "architecture:\n  paths:\n    backend_root: backend\n    frontend_root: frontend\n"
+        "    migrations_root: backend/migrations\n    docs_process_root: docs/process/\n" + extra)
+    return root
+
+
+# --- kuraka-gates ---------------------------------------------------------------
+
+def test_gates_runs_every_command_and_records_the_exit_codes(tmp_path):
+    root = project(tmp_path, extra="workflow:\n  pre_review_cmd: \"" + PY + " -c pass\"\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert rec["green"] and [g["gate"] for g in rec["gates"]] == [
+        "backend.test_cmd", "backend.lint_cmd", "workflow.pre_review_cmd"]
+    assert all(g["exit"] == 0 for g in rec["gates"])
+
+
+def test_gates_a_red_gate_is_exit_1_and_is_written_down(tmp_path):
+    red = tmp_path / "red.py"
+    red.write_text("import sys\nprint('3 failed')\nsys.exit(3)\n")
+    root = project(tmp_path, test=str(red))
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    assert r.returncode == 1 and "ROJO" in r.stdout
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert not rec["green"] and rec["gates"][0]["exit"] == 3 and "3 failed" in " ".join(rec["gates"][0]["tail"])
+
+
+# --- kuraka-oficio --------------------------------------------------------------
+
+def test_oficio_lists_the_craft_of_the_layers_touched(tmp_path):
+    root = project(tmp_path)
+    c = root / ".claude"
+    (c / "agents" / "contexts").mkdir(parents=True)
+    (c / "project" / "agents").mkdir(parents=True)
+    (c / "project" / "lessons-learned").mkdir()
+    (c / "project" / "conventions").mkdir()
+    for name in ("backend-developer", "frontend-developer", "test-engineer"):
+        (c / "agents" / "contexts" / f"{name}-rules.md").write_text("reglas\n")
+    (c / "project" / "agents" / "backend-developer.append.md").write_text("añadido\n")
+    (c / "project" / "conventions" / "naming.md").write_text("nombres\n")
+    (c / "project" / "lessons-learned" / "LL-001-x.md").write_text(
+        "---\nid: LL-001\napplies_to: backend-developer, test-engineer\n---\nlección\n")
+    (c / "project" / "lessons-learned" / "LL-002-y.md").write_text(
+        "---\nid: LL-002\napplies_to: frontend-developer\n---\nlección\n")
+    out = json.loads(run("kuraka-oficio.py", str(root), "--capas", "backend", "--json").stdout)
+    paths = [i["path"] for i in out["leer"]]
+    assert ".claude/agents/contexts/backend-developer-rules.md" in paths
+    assert ".claude/project/agents/backend-developer.append.md" in paths
+    assert ".claude/project/lessons-learned/LL-001-x.md" in paths
+    assert ".claude/project/conventions/naming.md" in paths
+    assert not any("frontend" in p or "LL-002" in p for p in paths)
+    text = run("kuraka-oficio.py", str(root), "--capas", "frontend").stdout
+    assert "LL-002-y.md" in text and "ABRILO antes de escribir la pantalla" in text
+
+
+# --- kuraka-prcheck -------------------------------------------------------------
+
+def repo(tmp_path: Path) -> Path:
+    root = project(tmp_path)
+    git(root, "init", "-q", "-b", "develop")
+    (root / "backend").mkdir()
+    (root / "backend" / "a.py").write_text("x = 1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    git(root, "switch", "-q", "-c", "feature/ABC-1-demo")
+    return root
+
+
+def test_prcheck_passes_a_small_clean_branch(tmp_path):
+    root = repo(tmp_path)
+    (root / "backend" / "b.py").write_text("y = 2\n")
+    r = run("kuraka-prcheck.py", str(root), "--base", "develop")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "lista para pedir revisión" in r.stdout
+
+
+def test_prcheck_fails_on_process_residue_in_added_lines_and_description(tmp_path):
+    root = repo(tmp_path)
+    (root / "backend" / "b.py").write_text("# Oráculo: TEST-PLAN-ABC-1 §E + SCHEMA-FROZEN §1\ny = 2\n")
+    (root / "docs" / "process").mkdir(parents=True)
+    (root / "docs" / "process" / "REQ-20261128-ABC-1.md").write_text("REQ-20261128-ABC-1 se permite aquí\n")
+    desc = tmp_path / "desc.md"
+    desc.write_text("Arreglo.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n")
+    r = run("kuraka-prcheck.py", str(root), "--base", "develop", "--descripcion", str(desc))
+    assert r.returncode == 1 and "[restos]" in r.stdout
+    assert "backend/b.py" in r.stdout and "descripción:3" in r.stdout
+    assert "REQ-20261128-ABC-1.md" not in r.stdout
+
+
+def test_prcheck_warns_on_size_mixed_tickets_and_growth_after_review(tmp_path):
+    root = repo(tmp_path)
+    (root / "backend" / "b.py").write_text("y = 2\n" * 40)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "feat: ABC-1 y de paso XYZ-9")
+    r = run("kuraka-prcheck.py", str(root), "--base", "develop", "--max-lineas", "20", "--marcar-revision")
+    assert r.returncode == 0 and "supera el tope de 20" in r.stdout and "mezcla 2 tickets" in r.stdout
+    assert run("kuraka-prcheck.py", str(root), "--base", "develop", "--max-lineas", "20",
+               "--estricto").returncode == 1
+    (root / "backend" / "c.py").write_text("z = 3\n" * 30)          # scope added with the PR open
+    r = run("kuraka-prcheck.py", str(root), "--base", "develop")
+    assert "[crecimiento]" in r.stdout and "+30 líneas" in r.stdout
+
+
+def test_prcheck_fails_on_two_migration_heads(tmp_path):
+    root = repo(tmp_path)
+    mig = root / "backend" / "migrations"
+    mig.mkdir()
+    (mig / "0001_a.py").write_text('revision = "a1"\ndown_revision = None\n')
+    (mig / "0002_b.py").write_text('revision = "b2"\ndown_revision = "a1"\n')
+    assert run("kuraka-prcheck.py", str(root), "--base", "develop").returncode == 0
+    (mig / "0002_c.py").write_text('revision = "c3"\ndown_revision = "a1"\n')
+    r = run("kuraka-prcheck.py", str(root), "--base", "develop")
+    assert r.returncode == 1 and "[migraciones]" in r.stdout and "2 heads" in r.stdout
+
+
+# --- the review-round mode --------------------------------------------------------
+
+def test_ronda_skill_is_claude_only_and_carries_its_rules():
+    text = (VAULT / "skills" / "kuraka-ronda.md").read_text(encoding="utf-8")
+    fm, body = kc.split_frontmatter(text)
+    assert fm["name"] == "kuraka-ronda" and "model" not in fm
+    assert kc.skill_mounted_on("kuraka-ronda", "claude") and not kc.skill_mounted_on("kuraka-ronda", "codex")
+    for needle in ("kuraka-gates.py", "kuraka-prcheck.py", "kuraka-oficio.py", "code-reviewer",
+                   "No new scope", "No refactor to satisfy a checker", "Red first", '"mode": "directo"'):
+        assert needle in body, needle
+    assert kc.normalize_mode("ronda") == "ronda"
+    assert "kuraka-ronda" in (VAULT / "commands" / "kuraka.md").read_text(encoding="utf-8")
+
+
+def test_directo_skill_uses_the_scripts_instead_of_self_reported_steps():
+    body = (VAULT / "skills" / "kuraka-directo.md").read_text(encoding="utf-8")
+    for needle in ("kuraka-oficio.py", "kuraka-gates.py", "kuraka-prcheck.py", "e2e-tester",
+                   "Concurrency is designed once", "/kuraka-ronda"):
+        assert needle in body, needle
+    assert '"gates": [{"cmd"' not in body      # the model no longer types its own gate results

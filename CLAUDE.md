@@ -144,6 +144,13 @@ python3 kuraka-testlock.py verify|status <root> --req REQ
 python3 kuraka-testlock.py verify <root> --req REQ --all   # + the locks of every earlier cycle (what the gates run)
 python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --aprobado-por user --cita "<user's words>"
 
+# Directo / Ronda helpers (0 tokens; the skills call them by path)
+python3 kuraka-oficio.py <root> [--capas backend,frontend,tests,migraciones]   # what to read before implementing
+python3 kuraka-gates.py <root> --req REQ                                       # run + RECORD the config gates (GATES-<REQ>.json)
+python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
+#   before a human review: size, mixed tickets, growth since review, process residue,
+#   migration heads, collisions with open PRs
+
 # Structural eval harness (runs from a consumer project that has mounted the artifacts)
 cd <target-project> && python3 -m pytest tests/kuraka/ -v
 # A single test:
@@ -366,6 +373,13 @@ equal quality at equal model and 6–18× less cost, and that the model writing
 the code moved quality more than the process did. `kuraka-close` stamps the
 main session's real spend (`sesion_*` in `meta.yaml`, read from the session
 transcript) for every mode, so the two can be compared on the same numbers.
+
+**Ronda (`skills/kuraka-ronda.md`).** Directo's variant for answering a HUMAN
+review of an open PR (same guard, same close; declaration `kind: ronda`). It
+exists because of one measurement over 400 PRs of a consumer repo: in the two
+PRs with most rounds, 60% of the observations were about code written during
+the review. Its rules are the inverse of that: one table agreed once, minimal
+fixes, no refactors, no new scope, and a review of the delta every time.
 
 **Telemetry is read at SubagentStop, not at launch.** Claude Code launches
 subagents in the background: the `PostToolUse` response is an `async_launched`

@@ -103,13 +103,45 @@ Write ONE document,
 answers verbatim, assumptions, UNVERIFIED items, scope out, and the agreed
 scenarios. Target ≤ 80 lines. Nothing else is written before the code.
 
+Two things in that document are checked again before the review (§3):
+
+- **Decisions already made.** Every business decision that ALREADY exists — in
+  the ticket, its comments, earlier answers — is a row `decisión → dónde se
+  cumple`, the second column empty for now. An answer that exists and is not
+  followed is the costliest kind of observation (6 of 19 in one first review).
+- **One concern.** If the requirement is several things, propose the split now
+  and do the first one. A PR over ~3,000 added lines averages two rounds of
+  requested changes; the two worst of one repo were 10K and 18K.
+
 ## 2. Implement
 
-Edit directly, tests alongside the code. Follow the conventions the codebase
-already uses.
+First, the craft of the layers you are about to touch:
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-oficio.py" <project-root> --capas <backend,frontend,tests,migraciones>
+```
+
+Read what it lists — the developer rules, the project's additions for that
+developer, the lessons that name it and the checks the reviewer will apply.
+This is what the delegated cycle's developers load on every run and what the
+project learned cycle after cycle; here it is read once. If the requirement
+references a design (a Pencil frame, a Figma link, a design file), open it
+before writing the screen — the design defines how it looks, the requirement
+what it does.
+
+Then edit directly, tests alongside the code.
 
 - A test of an external contract uses the captured real response when one
-  exists — never an invented payload shaped like your own assumption.
+  exists — never an invented payload shaped like your own assumption. Read the
+  field the capture shows, not the one the docs name.
+- **Concurrency is designed once.** If the change takes a lock, runs in a
+  scheduled job, handles a webhook or retries: write in the REQ who claims the
+  resource, the order locks are taken, and what happens when an external call
+  fails while a lock is held — before coding — and test it with two real
+  sessions or connections racing, not a mock that runs in sequence.
+- **Nothing from the process goes in the code.** No comment, test name or
+  docstring cites a REQ, a plan, a "freeze §", a line number of an internal
+  document or a person. The oracle of a test is the business rule, stated.
 - Each agreed scenario has at least one automated test, or a line in the REQ
   saying why it can only be walked by hand.
 - Formatters and autofixers take the explicit paths of files you changed.
@@ -134,23 +166,33 @@ and every scenario; fix what you find and re-run the affected gates.
 
 **Every gate is green before §4**, the full suites included — not only the
 tests of what you wrote: a change to shared data (permissions, catalogues,
-seeds) breaks tests elsewhere. Record what you ran in the declaration
-(`.claude/directo/<REQ>.json`), each with its literal exit code:
+seeds) breaks tests elsewhere. A script runs them and records what it measured:
 
-```json
-"gates": [{"cmd": "make backend-test", "exit": 0}, {"cmd": "make frontend-test", "exit": 0}]
+```bash
+python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ>
 ```
 
-A reviewer that reports a failing test as a BLOCKER did a gate's job at a
-reviewer's price; `kuraka-close` flags a cycle whose review ran without them.
+It runs every `test_cmd` / `lint_cmd` / `typecheck_cmd` of the config plus
+`workflow.pre_review_cmd`, and writes `checkpoints/GATES-<REQ>.json`. Exit 0 is
+the only way into §4. A reviewer that reports a failing test as a BLOCKER did
+a gate's job at a reviewer's price; `kuraka-close` reads that file and flags a
+cycle whose review ran without it, in red, or on a tree that changed since.
+
+Before §4 also fill the second column of the REQ's decision table
+(`decisión → archivo:línea`), and turn every "known limit" you would mention
+into either a fix or an explicit `fuera: <ticket>` line the user has seen.
 
 ## 4. Independent review
 
 Launch `code-reviewer` ONCE on the final diff (exact `subagent_type`, no
 `model:` override), passing the REQ path, the diff range and the gate results.
 Add `security-reviewer` only if the change touches auth/permissions, personal
-data, money, crypto or an external provider, and `migration-reviewer` only if
-there is a migration — in the same message, so they run in parallel.
+data, money, crypto or an external provider, `migration-reviewer` only if
+there is a migration, and `e2e-tester` if the change adds or changes screens
+(it walks the agreed scenarios in the running app) — in the same message, so
+they run in parallel. When §2's concurrency rule applied, tell the reviewer to
+try to break the lock order with a second session: automated reviews approved
+round after round a PR whose late blockers were all races.
 
 Persist each report verbatim as
 `${architecture.paths.docs_process_root}/reviews/<REQ>-<agent>.md` (reviewers
@@ -194,7 +236,19 @@ python3 "${KURAKA_VAULT}/kuraka-close.py" <project-root> --req <REQ>
 ```
 
 It checks the verdict, the acceptance and the locks, derives the telemetry
-from the hook log and the session transcript, and backs the cycle up. No
+from the hook log and the session transcript, and backs the cycle up.
+
+**Before a PR is opened** for this work:
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-prcheck.py" <project-root> --prs --descripcion <archivo> --marcar-revision
+```
+
+It checks size and mixed tickets, collisions with the other open PRs, the
+migration heads and process residue in the added lines and the description,
+and stores the state sent to review. From that point the scope is frozen: what
+the business asks next is another PR, and a reviewer's observations are
+answered with `/kuraka-ronda`, not by reopening this cycle. No
 commit, push or deployment is implied by this mode unless the project's
 `workflow.commit_policy` says the orchestrator commits.
 

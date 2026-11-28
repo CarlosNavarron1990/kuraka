@@ -318,14 +318,20 @@ def main() -> int:
             oks.append(f"telemetría curada: {len(cruns)} corrida(s)")
     # 5. Directo: the two rules the mode cannot afford to leave to memory.
     decl = _read_json(root / ".claude" / "directo" / f"{req}.json")
-    if decl.get("mode") == "directo" or kc.normalize_mode(pre.get("mode", "")) == "directo":
-        gates = decl.get("gates")
+    if decl.get("mode") == "directo" or kc.normalize_mode(pre.get("mode", "")) in ("directo", "ronda"):
+        # Gates: what kuraka-gates.py MEASURED (GATES-<REQ>.json); the list a
+        # model typed into the declaration is only a fallback for older cycles.
+        measured = _read_json(root / docs_root / "checkpoints" / f"GATES-{req}.json")
+        gates = measured.get("gates") if measured else decl.get("gates")
         if not (isinstance(gates, list) and gates):
-            warns.append("Directo: la declaración no registra los gates corridos ANTES de la revisión "
-                         "(`gates` en .claude/directo/<REQ>.json) — un bloqueante de revisión que es un "
-                         "test roto es un gate que no se corrió")
+            warns.append("Directo: no hay registro de gates (`kuraka-gates.py --req <REQ>` antes de la revisión) "
+                         "— un bloqueante de revisión que es un test roto es un gate que no se corrió")
         elif any(isinstance(g, dict) and g.get("exit") not in (0, "0") for g in gates):
-            warns.append("Directo: la revisión se lanzó con algún gate en rojo (ver `gates` de la declaración)")
+            warns.append("Directo: el último registro de gates tiene alguno en ROJO")
+        elif measured:
+            oks.append(f"gates medidos en verde ({len(gates)}) · {measured.get('ran_at', '')}")
+        else:
+            warns.append("Directo: los gates están declarados a mano, no medidos (usá kuraka-gates.py)")
         ran: dict = {}
         for r_ in hruns:
             ran[str(r_.get("agent"))] = ran.get(str(r_.get("agent")), 0) + 1

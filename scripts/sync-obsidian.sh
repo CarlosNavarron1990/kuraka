@@ -58,6 +58,7 @@ AGENTS=(
 
 SKILLS=(
   kuraka-directo
+  kuraka-ronda
   facilitate-discovery
   seed-project-conventions
   analyze-requirement

@@ -294,6 +294,11 @@ workflow:
   # reports is fixed by the developer, not discovered by a reviewer agent.
   # pre_review_cmd: "scripts/check-normativas.sh --diff"
 
+  # Optional. Ceiling of ADDED lines for one PR; kuraka-prcheck warns above it
+  # (default 3000: PRs over that averaged two rounds of requested changes).
+  # pr:
+  #   max_lines: 3000
+
   # Optional. Branch PRs target (pr-writer, validar-pr). Omit to detect it
   # (`git symbolic-ref refs/remotes/origin/HEAD`, else main/master).
   # base_branch: develop

@@ -542,6 +542,8 @@ SKILL_PLATFORMS = {"kuraka-ahorro": {"claude", "codex"},
                    # orchestrator_guard exception and reviewed by a real
                    # code-reviewer subagent — both Claude-only today.
                    "kuraka-directo": {"claude"},
+                   # Ronda: Directo's variant for answering a human review.
+                   "kuraka-ronda": {"claude"},
                    # validar-pr drives a blind `claude -p` reviewer and its gate is the
                    # Claude-only pr_gate hook: no enforceable contract elsewhere yet.
                    "validar-pr": {"claude"}}
@@ -1835,7 +1837,7 @@ def is_rework_run(run: dict) -> bool:
     return bool(_REWORK_RE.search(label))
 
 
-CYCLE_MODES = ("normal", "reduced", "lite", "directo", "ultra-ahorro", "retroactive",
+CYCLE_MODES = ("normal", "reduced", "lite", "directo", "ronda", "ultra-ahorro", "retroactive",
                "bootstrap", "brownfield")
 
 
@@ -1848,7 +1850,7 @@ def normalize_mode(raw: str) -> str:
     if not t:
         return ""
     for needle, mode in (("ultra", "ultra-ahorro"), ("ahorro", "ultra-ahorro"),
-                         ("direct", "directo"), ("lite", "lite"),
+                         ("ronda", "ronda"), ("direct", "directo"), ("lite", "lite"),
                          ("retro", "retroactive"), ("bootstrap", "bootstrap"),
                          ("brownfield", "brownfield"), ("reduc", "reduced"),
                          ("minim", "reduced"), ("mínim", "reduced"),
