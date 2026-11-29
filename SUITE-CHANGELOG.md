@@ -31,6 +31,8 @@ que con la N = la integración funcionó.
   capa de ~49 K palabras, todas con alcance por AGENTE y ninguna por código.
   - Lecciones con `paths:` / `keywords:`: `kuraka-oficio --req` solo lista las que el cambio activa (archivos
     cambiados, `--archivos`, rutas y texto del REQ). Sin alcance declarado, se listan como antes.
+  - Lecciones con `modos: [delegado]` (prompts del orquestador, freeze, entregas de agentes): Directo y Ronda
+    no las reciben y `caducas` no las juzga por no entregarse ahí.
   - `kuraka-memoria.py buscar`: índice FTS5 de lecciones, retros y ajustes de todos los proyectos del store;
     `kuraka-oficio --req` sugiere hasta 3 lecciones de OTROS proyectos.
   - Registro de uso (`lessons-learned/USO.json`): entregas por ciclo y `sirvio`; `caducas` lista las que no sirven

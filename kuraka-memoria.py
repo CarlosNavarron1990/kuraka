@@ -45,28 +45,40 @@ sin sobre entre cuando este esta esto the of and to in for on is that with""".sp
 
 # --- lessons: scope ------------------------------------------------------------
 
+LISTS = ("paths", "keywords", "modos")
+DIRECT_MODES = {"directo", "ronda"}
+
+
+def only_delegated(meta: dict) -> bool:
+    """`modos: [delegado]` — a lesson about running the delegated pipeline
+    (orchestrator prompts, freeze, agent hand-offs). The direct modes never
+    receive it, and it is not judged stale for not being delivered there."""
+    modes = {m.lower() for m in meta.get("modos") or []}
+    return bool(modes) and not (modes & DIRECT_MODES)
+
+
 def lesson_meta(path: Path) -> dict:
-    """id / title / applies_to / paths / keywords of a lesson's frontmatter.
-    `paths` and `keywords` accept `[a, b]`, `a, b` or a block list."""
+    """id / title / applies_to / paths / keywords / modos of a lesson's frontmatter.
+    The three lists accept `[a, b]`, `a, b` or a block list."""
     try:
         text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return {}
-    meta: dict = {"paths": [], "keywords": [], "applies_to": "", "id": "", "title": ""}
+    meta: dict = {"paths": [], "keywords": [], "modos": [], "applies_to": "", "id": "", "title": ""}
     if not text.startswith("---"):
         return meta
     end = text.find("\n---", 3)
     key = ""
     for raw in text[3:end if end != -1 else 1500].splitlines():
         item = re.match(r"^\s+-\s+(.+)$", raw)
-        if item and key in ("paths", "keywords"):
+        if item and key in LISTS:
             meta[key].append(item.group(1).strip().strip("\"'"))
             continue
         m = re.match(r"^([A-Za-z_]+):\s*(.*)$", raw)
         if not m:
             continue
         key, val = m.group(1), m.group(2).strip()
-        if key in ("paths", "keywords"):
+        if key in LISTS:
             meta[key] = [x.strip().strip("\"'") for x in val.strip("[]").split(",") if x.strip().strip("\"'")]
         elif key in meta:
             meta[key] = val.strip("\"'")
@@ -160,7 +172,7 @@ def cmd_caducas(a) -> int:
     stale, checks = [], []
     for p in lesson_files(d):
         row = data["lecciones"].get(p.name)
-        if not row:
+        if not row or only_delegated(lesson_meta(p)):
             continue
         since = cycles[cycles.index(row["desde"]):] if row["desde"] in cycles else cycles
         window = set(since[-n:])

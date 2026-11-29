@@ -124,3 +124,16 @@ def test_the_index_searches_lessons_retros_and_adjustments_of_every_project(tmp_
     import os, time
     os.utime(store / "alfa/layer/lessons-learned/LL-011-nueva.md", (time.time() + 5, time.time() + 5))
     assert m.search("webhooks idempotencia", store)[0]["ref"] == "LL-011"     # rebuilt by itself
+
+
+def test_a_lesson_about_the_delegated_pipeline_never_reaches_a_direct_cycle(tmp_path):
+    root = project(tmp_path)
+    ll = root / ".claude" / "project" / "lessons-learned"
+    lesson(ll, "LL-005-prompts.md", "modos: [delegado]\n")
+    lesson(ll, "LL-006-ambos.md", "modos: [delegado, directo]\n")
+    names, out = listed(root)
+    assert "LL-005-prompts.md" not in names and "LL-006-ambos.md" in names
+    assert "LL-005-prompts.md" in out["fuera_de_alcance"]
+    m = mem()
+    assert m.only_delegated(m.lesson_meta(ll / "LL-005-prompts.md"))
+    assert not m.only_delegated(m.lesson_meta(ll / "LL-001-siempre.md"))

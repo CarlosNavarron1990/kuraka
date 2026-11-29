@@ -132,8 +132,9 @@ def reading_list(root: Path, layers: list[str], platform: str, files: "list[str]
                 continue
             if stats is not None:
                 stats.setdefault("candidatas", []).append(p.name)
-            hit = mem.scope_match(mem.lesson_meta(p), files or [], text)
-            if hit is False and (files or text):
+            meta = mem.lesson_meta(p)
+            hit = mem.scope_match(meta, files or [], text)
+            if mem.only_delegated(meta) or (hit is False and (files or text)):
                 if stats is not None:
                     stats.setdefault("fuera", []).append(p.name)
                 continue

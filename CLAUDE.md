@@ -146,7 +146,8 @@ python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --apr
 
 # Directo / Ronda helpers (0 tokens; the skills call them by path)
 python3 kuraka-oficio.py <root> [--req REQ] [--capas backend,frontend,tests,migraciones]   # what to read before implementing;
-#   a lesson with `paths:`/`keywords:` in its frontmatter is listed only when the change activates it
+#   a lesson with `paths:`/`keywords:` in its frontmatter is listed only when the change activates it;
+#   `modos: [delegado]` = a lesson about the delegated pipeline, never handed to Directo/Ronda
 # Cross-project memory: FTS index over every project's lessons, retros and user adjustments
 # (projects/.memoria.sqlite, rebuilt by itself), plus the usage record that says which lessons still earn their place.
 python3 kuraka-memoria.py buscar "<texto>" [--proyecto S] [--otros-de S] [--tipo leccion|retro|ajuste]

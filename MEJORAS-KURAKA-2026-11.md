@@ -479,7 +479,8 @@ alcance por agente y ninguna por código; nada caducaba.
 
 - **Alcance por código.** Una lección con `paths:` o `keywords:` en su
   encabezado solo se lista cuando el cambio la activa (`kuraka-oficio --req`).
-  Sin alcance declarado se comporta como antes.
+  Sin alcance declarado se comporta como antes. `modos: [delegado]` marca las
+  que hablan del ciclo delegado: Directo y Ronda no las reciben.
 - **Índice entre proyectos.** `kuraka-memoria.py buscar` consulta lecciones,
   retros y ajustes de todo el store (SQLite con búsqueda de texto, sin servidor).
   `kuraka-oficio --req` sugiere hasta tres lecciones de otros proyectos.
