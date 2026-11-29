@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Kuraka hook — orchestrator write guard (PreToolUse, matcher: Write|Edit|
-MultiEdit|NotebookEdit).
+"""Kuraka hook — orchestrator write guard (PreToolUse, matchers: Write|Edit|
+MultiEdit|NotebookEdit and Bash).
 
 Makes the hard invariant of skills/kuraka.md §Orchestrator constraint
 structurally impossible instead of prose-enforced: the ORCHESTRATOR (the main
@@ -31,6 +31,19 @@ allowed while `.claude/directo/<REQ>.json` declares an `active` cycle bound to
 the calling session (same O_EXCL owner binding). It is per session, not per
 file — the mode's scope is a requirement, not a file list — and a status other
 than `active` revokes it at once.
+
+A Directo cycle may continue in a SECOND session (a long cycle is cut after
+its gates to stop re-reading 600K of context per turn): the new session re-runs
+`kuraka-preflight.py --req <REQ>`, which appends it to the PREFLIGHT's
+`sessions`, and the guard accepts every session listed there.
+
+**Shell writes.** The same decision applies to a Bash command that WRITES under
+a code root: a redirection (`> file`, `>> file`, `tee file`), `sed -i` /
+`perl -pi`, `cp` / `mv` into the root, or an inline script that opens a file
+for writing. Detection is static and deliberately narrow (it follows `cd` and
+resolves literal paths; it does not execute anything) — a command it cannot
+read is allowed. It exists because of one measurement: a Directo cycle wrote
+70 of its 74 code edits through Bash, so the guard above saw four of them.
 
 Fail-open: no kuraka.config.yaml, or no roots configured -> exit 0.
 """
@@ -136,9 +149,68 @@ def _directo_allows(proj: Path, session: str, cfg: str = "") -> "bool | str":
         if not (proj / _docs_root(cfg) / "checkpoints" / f"PREFLIGHT-{cycle}.json").is_file():
             pending = True
             continue
+        pre = proj / _docs_root(cfg) / "checkpoints" / f"PREFLIGHT-{cycle}.json"
         if _bind(root / f"{cycle}.owner", session):
             return True
+        try:  # a later session that re-ran the preflight continues the cycle
+            if session in (json.loads(pre.read_text(encoding="utf-8")).get("sessions") or []):
+                return True
+        except Exception:
+            pass
     return "no-preflight" if pending else False
+
+
+_TOK = r"""("[^"\n]*"|'[^'\n]*'|[^\s;&|()<>"']+)"""
+_CD_RE = re.compile(r"(?:^|[;&|\n(]|&&|\|\|)\s*cd\s+" + _TOK)
+_REDIR_RE = re.compile(r"(?<![0-9&<>=\-])>>?\s*" + _TOK)
+_TEE_RE = re.compile(r"\btee\s+(?:-a\s+|--append\s+)?" + _TOK)
+_INPLACE_RE = re.compile(r"\b(?:sed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i|perl\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i|cp|mv)\b([^;&|\n]*)")
+_OPEN_W_RE = re.compile(r"""open\(\s*(?:r|f)?(["'])([^"'\n]+)\1\s*,\s*(?:mode\s*=\s*)?["'][wax]""")
+_SCRIPT_WRITE_RE = re.compile(r"""open\([^)\n]*,\s*(?:mode\s*=\s*)?["'][wax]|\.write_text\(|\.write_bytes\(|writeFileSync\(|appendFileSync\(""")
+_LITERAL_RE = re.compile(r"""(["'])([A-Za-z0-9_./@+\- ]{3,200})\1""")
+
+
+def _expand(tok: str, proj: Path) -> str:
+    tok = tok.strip()
+    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'":
+        tok = tok[1:-1]
+    for var in ("$CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}", "$PWD", "${PWD}"):
+        tok = tok.replace(var, str(proj))
+    return tok
+
+
+def bash_write_targets(cmd: str, proj: Path, cwd: Path) -> "list[str]":
+    """Absolute paths a shell command writes, as far as its TEXT shows.
+    Follows `cd` in order; a token with an unexpanded variable is skipped."""
+    events = []  # (pos, kind, token)
+    for m in _CD_RE.finditer(cmd):
+        events.append((m.start(), "cd", m.group(1)))
+    for rx in (_REDIR_RE, _TEE_RE):
+        for m in rx.finditer(cmd):
+            events.append((m.start(), "w", m.group(1)))
+    for m in _INPLACE_RE.finditer(cmd):
+        for t in re.findall(_TOK, m.group(1)):
+            if not t.startswith("-"):
+                events.append((m.start(), "w", t))
+    for m in _OPEN_W_RE.finditer(cmd):
+        events.append((m.start(), "w", m.group(2)))
+    if _SCRIPT_WRITE_RE.search(cmd) and not _OPEN_W_RE.search(cmd):
+        # the script writes to a path held in a variable: every literal that
+        # names an existing file is a candidate
+        for m in _LITERAL_RE.finditer(cmd):
+            if "/" in m.group(2) or "." in m.group(2):
+                events.append((m.start(), "lit", m.group(2)))
+    base, out = cwd, []
+    for _, kind, tok in sorted(events, key=lambda e: e[0]):
+        tok = _expand(tok, proj)
+        if not tok or "$" in tok or "`" in tok or tok.startswith(("&", "/dev/")):
+            continue
+        path = Path(tok) if os.path.isabs(tok) else base / tok
+        if kind == "cd":
+            base = path
+        elif kind == "w" or path.is_file():
+            out.append(os.path.abspath(path))
+    return out
 
 
 def main() -> int:
@@ -149,12 +221,21 @@ def main() -> int:
     if data.get("agent_id") or data.get("agent_type"):
         return 0  # a subagent is writing — governed by its own tool config
 
+    proj = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd())
     ti = data.get("tool_input") or {}
-    fp = ti.get("file_path") or ti.get("notebook_path") or ""
-    if not fp:
+    via_shell = False
+    if data.get("tool_name") == "Bash" or (ti.get("command") and not ti.get("file_path")):
+        via_shell = True
+        try:
+            fps = bash_write_targets(str(ti.get("command") or ""), proj, Path(data.get("cwd") or proj))
+        except Exception:
+            return 0
+    else:
+        fps = [ti.get("file_path") or ti.get("notebook_path") or ""]
+    fps = [f for f in fps if f]
+    if not fps:
         return 0
 
-    proj = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd())
     config = proj / "kuraka.config.yaml"
     if not config.is_file():
         return 0
@@ -173,25 +254,28 @@ def main() -> int:
     if not roots:
         return 0
 
+    hits = []  # (file, rel, root) of every target under a code root
+    for fp in fps:
+        try:
+            rel = os.path.relpath(os.path.abspath(fp), proj).replace(os.sep, "/")
+        except Exception:
+            continue
+        if rel.startswith(".."):
+            continue  # outside the project — not ours to police
+        root = next((r for r in roots if rel == r or rel.startswith(r + "/")), None)
+        if root:
+            hits.append((fp, rel, root))
+    if not hits:
+        return 0
+    fp, rel, hit = hits[0]
+
+    session = str(data.get("session_id") or "")
     try:
-        rel = os.path.relpath(os.path.abspath(fp), proj)
+        if all(_ultra_ahorro_allows(Path(os.path.realpath(proj)), os.path.realpath(f), session)
+               for f, _, _ in hits):
+            return 0  # user-selected Ultra Ahorro: declared file(s), bound session
     except Exception:
         return 0
-    rel = rel.replace(os.sep, "/")
-    if rel.startswith(".."):
-        return 0  # outside the project — not ours to police
-
-    hit = next((r for r in roots if rel == r or rel.startswith(r + "/")), None)
-    if not hit:
-        return 0
-
-    try:
-        real = os.path.realpath(fp)
-    except Exception:
-        return 0
-    if _ultra_ahorro_allows(Path(os.path.realpath(proj)), real,
-                            str(data.get("session_id") or "")):
-        return 0  # user-selected Ultra Ahorro: declared file, bound session
     directo = _directo_allows(Path(os.path.realpath(proj)), str(data.get("session_id") or ""), cfg)
     if directo is True:
         return 0  # user-selected Directo: the session is the implementer
@@ -211,6 +295,11 @@ def main() -> int:
             pass
         return 0  # one user-approved exception consumed
 
+    if via_shell:
+        sys.stderr.write(
+            f"(This Bash command writes `{rel}` — a shell write under a code root is the same "
+            f"write as an Edit. If the command does NOT write there, say so to the user: the "
+            f"detection is static.)\n")
     sys.stderr.write(
         f"BLOCKED by Kuraka orchestrator-guard hook: `{rel}` is under the code root "
         f"`{hit}/`, and the ORCHESTRATOR never writes source files — all "

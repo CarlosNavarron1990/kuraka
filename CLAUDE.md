@@ -146,7 +146,11 @@ python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --apr
 
 # Directo / Ronda helpers (0 tokens; the skills call them by path)
 python3 kuraka-oficio.py <root> [--capas backend,frontend,tests,migraciones]   # what to read before implementing
-python3 kuraka-gates.py <root> --req REQ                                       # run + RECORD the config gates (GATES-<REQ>.json)
+python3 kuraka-gates.py <root> --req REQ [--todo]                              # run + RECORD the config gates (GATES-<REQ>.json);
+#   cheap gates first, the suites do not start while one is red; on green it says when the session
+#   is heavy enough to cut (`/kuraka-directo --continuar REQ` in a new session: re-run the preflight
+#   WITHOUT --tests, which adds the session — the write guard accepts every session listed there).
+#   `workflow.gate_timeout` (seconds) is the per-gate limit for this and for the preflight baseline.
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

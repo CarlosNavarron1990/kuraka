@@ -325,6 +325,15 @@ def check_doctor(vault: Path, root: Path, rep: Report) -> None:
                 f"python3 {doctor} {root} --fix", findings=lines[:10])
 
 
+def gate_timeout(cfg: dict, default: int) -> int:
+    """Seconds one gate may take: `workflow.gate_timeout` of the config. A suite
+    of 32 minutes cut at the default 900 s cost a cycle a second baseline run."""
+    try:
+        return max(int(str(cfg.get("workflow.gate_timeout") or "").strip()), 1)
+    except ValueError:
+        return default
+
+
 def run_baseline(root: Path, gates: list, kinds: tuple, timeout: int, rep: Report, ack: str) -> list:
     results = []
     for side, kind, cmd in gates:
@@ -337,6 +346,10 @@ def run_baseline(root: Path, gates: list, kinds: tuple, timeout: int, rep: Repor
         results.append(res)
         if rc == 0:
             rep.add("baseline", OK, f"{side}.{kind} verde antes del ciclo ({res['seconds']}s)")
+        elif rc == 124:
+            rep.add("baseline", FAIL, f"{side}.{kind} no terminó en {timeout}s: la línea base quedó SIN veredicto",
+                    "poné workflow.gate_timeout en kuraka.config.yaml (segundos; lo leen el preflight y "
+                    "kuraka-gates) o re-corré con --timeout")
         elif ack:
             rep.add("baseline", WARN, f"{side}.{kind} ya estaba ROJO antes del ciclo (exit {rc}) — aceptado: {ack}",
                     "todo lo que falle igual al final NO es del ciclo; lo demás sí", tail=tail[-4:])
@@ -356,7 +369,8 @@ def main() -> int:
     ap.add_argument("--size", default="", help="tamaño declarado: S | M | L")
     ap.add_argument("--tests", action="store_true", help="correr los test_cmd como línea base")
     ap.add_argument("--gates", action="store_true", help="línea base de tests + lint + typecheck")
-    ap.add_argument("--timeout", type=int, default=900, help="segundos por gate de línea base")
+    ap.add_argument("--timeout", type=int, default=0,
+                    help="segundos por gate de línea base (por defecto workflow.gate_timeout del config, o 900)")
     ap.add_argument("--permitir-base-roja", default="", metavar="MOTIVO",
                     help="dejar asentado que la línea base ya estaba roja y seguir")
     ap.add_argument("--vault", default=os.environ.get("KURAKA_VAULT", DEFAULT_VAULT))
@@ -390,7 +404,8 @@ def main() -> int:
     baseline = []
     if args.tests or args.gates:
         kinds = ("test_cmd", "lint_cmd", "typecheck_cmd") if args.gates else ("test_cmd",)
-        baseline = run_baseline(root, gates, kinds, args.timeout, rep, args.permitir_base_roja.strip())
+        baseline = run_baseline(root, gates, kinds, args.timeout or gate_timeout(cfg, 900), rep,
+                                args.permitir_base_roja.strip())
     else:
         rep.add("baseline", INFO, "línea base de tests NO corrida (usá --tests)")
 
@@ -434,6 +449,8 @@ def main() -> int:
                 report["reruns"] = int(prev.get("reruns") or 0) + 1
                 if "testlock_baseline" in prev:  # the baseline is the cycle's OPENING state
                     report["testlock_baseline"] = prev["testlock_baseline"]
+                if not baseline and prev.get("baseline"):  # a re-run without --tests keeps the measured one
+                    report["baseline"] = prev["baseline"]
                 seen = [x for x in (prev.get("sessions") or []) if x]
                 report["sessions"] = seen + [x for x in report["sessions"] if x not in seen]
             except Exception:

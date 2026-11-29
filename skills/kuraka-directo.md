@@ -61,6 +61,12 @@ Then declare the cycle so the write guard lets THIS session edit code — write
 write under a code root binds the cycle to this session; another session cannot
 use it; any `status` other than `active` revokes it.)*
 
+**Continuing a cycle in a new session** (`/kuraka-directo --continuar <REQ>`):
+run `kuraka-preflight.py <project-root> --req <REQ>` (no `--tests`: it adds this
+session to the cycle and keeps the measured baseline), read the REQ — its
+`## Estado` section says which step is next — and go on from there. Do not
+re-read the code you already wrote beyond what the next step needs.
+
 A requirement the user PASTED is saved verbatim to
 `${architecture.paths.docs_process_root}/sources/<REQ>-fuente.md` first, and
 you work from that file, never from your summary of it.
@@ -129,7 +135,20 @@ references a design (a Pencil frame, a Figma link, a design file), open it
 before writing the screen — the design defines how it looks, the requirement
 what it does.
 
-Then edit directly, tests alongside the code.
+Then edit directly, tests alongside the code — with **Edit / Write**, not with
+shell redirections or inline scripts: the write guard reads both, and a diff
+made of 70 heredocs is 70 tool results nobody can skim.
+
+**While building, run only the tests of what you touched** (the project's
+focused runner: one file, one directory, `-k`). The full suites are the gates'
+job and run **twice** in a cycle — before §4 and after the review's fixes —
+never by hand in between. If the preflight's baseline took more than ~10
+minutes, say so to the user now: each extra full run is that wait again (one
+cycle spent 2 h 40 of 3 h 55 waiting on five runs of a 32-minute suite).
+
+Keep tool output out of the conversation: send long command output to a file
+and read its tail; never `cat` a whole file you only need a function of. What
+enters the context is re-read on every later turn.
 
 - A test of an external contract uses the captured real response when one
   exists — never an invented payload shaped like your own assumption. Read the
@@ -174,7 +193,12 @@ python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ>
 
 It runs every `test_cmd` / `lint_cmd` / `typecheck_cmd` of the config plus
 `workflow.pre_review_cmd`, and writes `checkpoints/GATES-<REQ>.json`. Exit 0 is
-the only way into §4. A reviewer that reports a failing test as a BLOCKER did
+the only way into §4. It runs the cheap gates first and does not start the test
+suites while one of them is red. If it prints a `✂` line, the session is heavy
+enough that the rest of the cycle is cheaper in a new one: write `## Estado` in
+the REQ (what is done, what §4 must review, open decisions), tell the user, and
+stop — they continue with `/kuraka-directo --continuar <REQ>`. With a size-S/M
+cycle and no `✂`, go on. A reviewer that reports a failing test as a BLOCKER did
 a gate's job at a reviewer's price; `kuraka-close` reads that file and flags a
 cycle whose review ran without it, in red, or on a tree that changed since.
 

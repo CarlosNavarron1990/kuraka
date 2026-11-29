@@ -44,7 +44,7 @@ def test_gates_runs_every_command_and_records_the_exit_codes(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
     assert rec["green"] and [g["gate"] for g in rec["gates"]] == [
-        "backend.test_cmd", "backend.lint_cmd", "workflow.pre_review_cmd"]
+        "backend.lint_cmd", "workflow.pre_review_cmd", "backend.test_cmd"]   # cheap gates first
     assert all(g["exit"] == 0 for g in rec["gates"])
 
 
@@ -55,7 +55,47 @@ def test_gates_a_red_gate_is_exit_1_and_is_written_down(tmp_path):
     r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
     assert r.returncode == 1 and "ROJO" in r.stdout
     rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
-    assert not rec["green"] and rec["gates"][0]["exit"] == 3 and "3 failed" in " ".join(rec["gates"][0]["tail"])
+    test = next(g for g in rec["gates"] if g["gate"] == "backend.test_cmd")
+    assert not rec["green"] and test["exit"] == 3 and "3 failed" in " ".join(test["tail"])
+
+
+def test_gates_do_not_start_the_suite_while_a_cheap_gate_is_red(tmp_path):
+    """A 32-minute suite launched with lint in red is 32 minutes for a known verdict."""
+    red = tmp_path / "red.py"
+    red.write_text("import sys\nsys.exit(1)\n")
+    marker = tmp_path / "suite-ran"
+    suite = tmp_path / "suite.py"
+    suite.write_text(f"open({str(marker)!r}, 'w').close()\n")
+    root = project(tmp_path, test=str(suite), extra="workflow:\n  pre_review_cmd: \"" + PY + " " + str(red) + "\"\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert r.returncode == 1 and not rec["green"] and not marker.exists()
+    assert next(g for g in rec["gates"] if g["gate"] == "backend.test_cmd")["exit"] is None
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-1", "--todo").returncode == 1 and marker.exists()
+
+
+def test_gates_say_when_the_session_is_heavy_enough_to_cut(tmp_path):
+    import os
+    home = tmp_path / "claude-home"
+    (home / "projects" / "-p").mkdir(parents=True)
+    (home / "projects" / "-p" / "sess-heavy-0002.jsonl").write_text(json.dumps(
+        {"type": "assistant", "message": {"id": "m1", "usage": {
+            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 450000,
+            "output_tokens": 1}}}) + "\n")
+    root = project(tmp_path)
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-heavy-0002", "CLAUDE_CONFIG_DIR": str(home), "HOME": str(tmp_path)}
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "--continuar REQ-1" in r.stdout
+    assert json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())["context_tokens"] == 450001
+
+
+def test_the_gate_timeout_comes_from_the_config(tmp_path):
+    slow = tmp_path / "slow.py"
+    slow.write_text("import time\ntime.sleep(3)\n")
+    root = project(tmp_path, test=str(slow), extra="workflow:\n  gate_timeout: 1\n")
+    r = run("kuraka-preflight.py", str(root), "--vault", str(tmp_path / "v"), "--tests")
+    assert r.returncode == 1 and "workflow.gate_timeout" in r.stdout and "SIN veredicto" in r.stdout
 
 
 # --- kuraka-oficio --------------------------------------------------------------

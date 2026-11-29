@@ -136,6 +136,80 @@ def test_no_session_identity_grants_nothing(project):
     assert guard(project, "backend/a.py", session="") == 2
 
 
+def test_a_later_session_continues_the_cycle_once_the_preflight_lists_it(project):
+    """A long cycle is cut after its gates; the new session re-runs the preflight."""
+    declare(project)
+    assert guard(project, "backend/a.py") == 0                       # session-A owns it
+    assert guard(project, "backend/a.py", session="session-B") == 2
+    (project / "docs/process/checkpoints" / f"PREFLIGHT-{CYCLE}.json").write_text(
+        json.dumps({"sessions": ["session-A", "session-B"]}))
+    assert guard(project, "backend/a.py", session="session-B") == 0
+    assert guard(project, "backend/a.py", session="session-C") == 2
+
+
+def bash(project, command, session="session-A", cwd=None):
+    payload = {"session_id": session, "cwd": str(cwd or project), "tool_name": "Bash",
+               "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), text=True,
+                          capture_output=True,
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)}).returncode
+
+
+WRITES = [
+    "cat > backend/a.py <<'EOF'\nx = 1\nEOF",
+    "echo x >> backend/a.py",
+    "cd backend && cat > a.py <<'EOF'\nx\nEOF",
+    'cd "$CLAUDE_PROJECT_DIR/backend" && sed -i \'\' \'s/a/b/\' a.py',
+    "printf x | tee backend/a.py",
+    "cp /tmp/draft.py backend/a.py",
+    "python3 - <<'EOF'\nopen('backend/a.py', 'w').write('x')\nEOF",
+    "cd backend && python3 - <<'EOF'\np='a.py'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('backend/a.py').write_text('x')\nEOF",
+]
+READS = [
+    "pytest backend/tests -q > /tmp/out.log 2>&1; tail -5 /tmp/out.log",
+    "grep -rn 'def f() -> None' backend | head",
+    "cd backend && make test 2>&1 | tail -20",
+    "cat backend/a.py",
+    "git diff -- backend > docs/process/diff.patch",
+    "python3 - <<'EOF'\nif 3 > 2: print(open('backend/a.py').read())\nEOF",
+    "python3 - <<'EOF'\ns=open('backend/a.py').read()\nopen('/tmp/copy.py','w').write(s)\nEOF",
+    "ruff check backend && echo ok",
+]
+
+
+@pytest.mark.parametrize("command", WRITES)
+def test_a_shell_write_under_a_code_root_is_the_same_write(project, command):
+    """One Directo cycle made 70 of its 74 code edits through Bash: the guard saw 4."""
+    (project / "backend" / "a.py").write_text("a\n")
+    assert bash(project, command) == 2                # no cycle: the orchestrator does not write code
+    declare(project, preflight=False)
+    assert bash(project, command) == 2                # declared, not opened
+    declare(project)
+    assert bash(project, command) == 0                # the cycle's own session
+    assert bash(project, command, session="session-B") == 2
+
+
+@pytest.mark.parametrize("command", READS)
+def test_a_shell_command_that_only_reads_code_is_never_blocked(project, command):
+    (project / "backend" / "a.py").write_text("a\n")
+    assert bash(project, command) == 0
+
+
+def test_a_subagent_shell_write_is_not_the_guards_business(project):
+    payload = {"session_id": "s", "cwd": str(project), "tool_name": "Bash", "agent_id": "a1",
+               "tool_input": {"command": "echo x > backend/a.py"}}
+    assert subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), text=True,
+                          capture_output=True,
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)}).returncode == 0
+
+
+def test_the_mount_wires_the_guard_to_bash_too():
+    wiring = json.loads((VAULT / "hooks" / "settings-hooks.json").read_text())["hooks"]["PreToolUse"]
+    by = {e["matcher"]: " ".join(h["command"] for h in e["hooks"]) for e in wiring}
+    assert "orchestrator_guard.py" in by["Bash"] and "orchestrator_guard.py" in by["Write|Edit|MultiEdit|NotebookEdit"]
+
+
 # --- mount --------------------------------------------------------------------
 
 def test_a_real_claude_mount_registers_the_mode_and_ignores_its_state(tmp_path):

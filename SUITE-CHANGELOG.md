@@ -27,6 +27,20 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Directo tras el segundo ciclo real (editorial C19a, 2026-11-28: 13,9 M ponderados, 3 h 55 min, 0 bloqueantes).**
+  El proceso se cumplió; el costo no bajó (contexto de 71 K a 685 K, 87 M de lectura de caché) y el 68 % del tiempo
+  fue esperar cinco corridas de una suite de 32 minutos.
+  - `kuraka-gates`: gates baratos primero y la suite no arranca con uno en rojo (`--todo` lo fuerza); mide el
+    contexto de la sesión y avisa el punto de corte (≥ 300 K) con `/kuraka-directo --continuar <REQ>`.
+  - `workflow.gate_timeout` en el config (preflight y gates); una línea base cortada por tiempo ya no pasa por roja.
+  - `kuraka-preflight` re-corrido sin `--tests` conserva la línea base medida y agrega la sesión.
+  - `orchestrator_guard`: acepta toda sesión que el preflight registró (continuar un ciclo en sesión nueva) y
+    **lee también Bash** — redirecciones, `sed -i`, `cp`/`mv`, scripts en línea que abren un archivo para escribir.
+    C19a hizo 70 de 74 ediciones de código por Bash; reproducidas contra el detector, 64 quedan cubiertas.
+    Riesgo: la detección es estática; un falso positivo se salva con `ALLOW-ORCH-WRITE`.
+  - `skills/kuraka-directo.md`: editar con Edit/Write, pruebas enfocadas mientras se construye y suite completa dos
+    veces, salida larga a archivo, sección `## Estado` y continuación en sesión nueva.
+
 ### Tercer harvest — correcciones de medición y de gates (2026-11-27, rama `mejoras/harvest-2026-11`)
 
 Origen: 29 ciclos nuevos en 5 proyectos (editorialcesarvallejo, estimator-v2,
