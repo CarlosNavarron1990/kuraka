@@ -406,3 +406,68 @@ muy grandes, y eso necesita mejoras propias.
 Para saber si funcionó: rondas de "cambios pedidos" por PR y porcentaje de
 observaciones sobre código escrito durante la revisión. Hoy son 12 y 8 rondas, y
 un 60%.
+
+## 9. Segundo ciclo real en Directo (editorial C19a) y comparación con el mercado
+
+### 9.1 Qué midió C19a (2026-11-28)
+
+| | C19a (Directo) | C18 (Directo) | C16 (delegado) |
+|---|---|---|---|
+| Costo ponderado | 13,9 M (10,8 sesión + 3,1 revisores) | 14,3 M | 25,2 M |
+| Tamaño | L, 2.858 líneas añadidas | — | — |
+| Tiempo hasta pedir validación | 3 h 55 min | — | — |
+| Bloqueantes o críticos en revisión | 0 | — | — |
+
+El proceso se cumplió (alcance partido antes de escribir, preguntas en tanda,
+gates medidos en verde antes de la revisión, cuatro revisores con hallazgos
+reales). El costo no bajó: el contexto creció de 71 K a 685 K y releerlo explica
+8,7 M de los 10,8 M de la sesión. El 68 % del tiempo fue esperar cinco corridas
+de una suite de 32 minutos. 70 de 74 ediciones de código se hicieron por Bash,
+fuera de la vista del guard.
+
+### 9.2 Implementado tras C19a (commit `ec9413b`)
+
+- `kuraka-gates`: gates baratos primero; la suite no arranca con uno en rojo.
+- `workflow.gate_timeout` en el config, para preflight y gates.
+- Aviso de corte de sesión a partir de 300 K y `/kuraka-directo --continuar <REQ>`.
+- `orchestrator_guard` lee también las escrituras por Bash (detección estática,
+  sin probar en una sesión viva).
+- Skill: Edit/Write en vez de scripts, pruebas enfocadas al construir y suite
+  completa dos veces.
+
+### 9.3 Cómo se compara con la práctica conocida
+
+Escrito de memoria, sin búsqueda.
+
+| Lo que hace Kuraka | Referencia | Qué dice la práctica |
+|---|---|---|
+| Ciclo normal: roles en fases | BMAD-method, GitHub Spec Kit, Amazon Kiro | Patrón establecido; se le critica la lentitud y rinde menos cuanto mejor es el modelo. |
+| Varios agentes dentro de un ticket | Anthropic («Building effective agents», sistema de investigación multiagente), Cognition («Don't build multi-agents») | Sirve para trabajo ancho e independiente; en código acoplado pierde contexto y cuesta varias veces más. |
+| Directo: un ejecutor y un revisor independiente | Recomendación actual para Claude Code | Alineado. |
+| Hooks y scripts en vez de prosa | Práctica estándar | Alineado. |
+| PRs pequeñas, alcance congelado | DORA, lotes pequeños | La evidencia más sólida de todas. |
+| Harvest automejorable | Archivos de lecciones y reglas | Común; falta exigir que cada cambio mejore una medición. |
+
+Lo propio y poco común: el registro literal de ajustes del usuario, el costo
+real por ciclo y los gates medidos por script.
+
+### 9.4 Sugerencias, en orden
+
+1. **Cuatro números para decidir:** costo por ciclo, tiempo hasta validación,
+   ajustes del usuario y rondas por PR. Un cambio a Kuraka entra solo si mueve
+   alguno.
+2. **Acelerar la suite del proyecto** (editorial: 32 min). Paralelizar con
+   `pytest-xdist` o separar por marcadores. Trabajo del proyecto, no de Kuraka.
+3. **Paralelismo entre tickets, no dentro de uno:** un worktree y una sesión
+   Directo por ticket independiente.
+4. **Ciclos S o M.** Un ciclo L lleva el contexto a 600 K o más.
+5. **Entorno de validación listo:** cuentas semilla con contraseña conocida
+   (en C19a cinco escenarios no los recorrió nadie).
+6. **Subir `migration-reviewer` de Haiku** en `MODEL-ROUTING.yaml` (decisión del
+   usuario).
+7. **Harvest con presupuesto de prosa:** por cada regla que entra sale otra; lo
+   que un script hace cumplir se borra del texto. Refuerza 4.2 y 4.4.
+8. **Banco de 5 a 10 tickets cerrados** para repetir antes de fusionar cambios de
+   Kuraka.
+9. **Ciclo delegado solo donde rinde:** discovery, arquitectura, auditorías y
+   proyectos nuevos. Tickets sobre código existente, en Directo.
