@@ -27,6 +27,7 @@ import argparse
 import importlib.util
 import json
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -64,7 +65,7 @@ def _memoria():
 
 def changed_files(root: Path) -> list[str]:
     try:
-        out = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True,
+        out = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=root, capture_output=True,
                              text=True, check=False).stdout
     except OSError:
         return []
@@ -202,6 +203,14 @@ def main(argv: "list[str] | None" = None) -> int:
               "archivo de diseño), ABRILO antes de escribir la pantalla; nunca lo infieras del texto.")
     if not items:
         print("   (este proyecto no tiene reglas de oficio ni capa propia montadas)")
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    try:
+        ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
+    except Exception:
+        ctx = 0
+    if a.req and ctx >= 300_000:
+        print(f"✂  la sesión YA carga ~{ctx // 1000}K tokens antes de escribir código. Dejá el REQ con sus "
+              f"decisiones y escenarios, y construí en una sesión NUEVA: `/kuraka-directo --continuar {a.req}`.")
     return 0
 
 

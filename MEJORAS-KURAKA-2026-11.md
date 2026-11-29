@@ -492,3 +492,34 @@ alcance por agente y ninguna por código; nada caducaba.
 
 Sin verificar: el efecto real en tokens (hace falta un ciclo con las lecciones
 ya migradas) y la calidad de las rutas propuestas, que hay que revisar a mano.
+
+### 9.6 Tercer ciclo en Directo (editorial C19b, 2026-11-29)
+
+Medido hasta los gates en verde (falta revisión, validación y cierre):
+
+| | C19a (cerrado) | C19b (hasta gates) |
+|---|---|---|
+| Tiempo | 3 h 55 | 5 h 29 |
+| Gasto ponderado | 13,9M con revisores | 10,9M sin revisores |
+| Contexto máximo | 685K | 695K |
+| Suites completas de backend | 5 | 5 (36–49 min cada una) |
+| Lecciones entregadas | 48 | 17 |
+| Ediciones de código por Bash | 70 de 74 | 0 (78 `Write`, 28 `Edit`) |
+
+Qué falló y qué se cambió (commit de esta sección):
+
+- **Una lección con alcance por ruta no llegó** (`LL-011`, pruebas de registro):
+  el oficio corre antes de que exista código. Costó dos suites. Ahora
+  `kuraka-gates` evalúa las lecciones contra el diff antes de las suites.
+- **Una suite repetida para saber qué prueba falló.** Ahora queda la salida
+  completa y se listan las fallidas.
+- **El corte llegó con 692K.** Ahora avisa también en rojo, desde el oficio y
+  en los gates rápidos de cada capa.
+- **Línea base medida dos veces sobre un código con verde de una hora antes.**
+  Ahora se reutiliza ese verde y el límite de tiempo se aprende.
+
+Sin resolver: la suite de editorial (49 min). Medido: ~1.330 casos construyen
+la aplicación completa (746 ms cada vez, ~17 min); el hash de contraseñas pesa
+~25 s; corre en serie con 14 núcleos. Es trabajo del proyecto, no del vault.
+La sugerencia de lecciones de otros proyectos se ejecutó y no aportó (tres
+lecciones genéricas de proceso).

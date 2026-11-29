@@ -158,7 +158,13 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   cheap gates first, the suites do not start while one is red; on green it says when the session
 #   is heavy enough to cut (`/kuraka-directo --continuar REQ` in a new session: re-run the preflight
 #   WITHOUT --tests, which adds the session — the write guard accepts every session listed there).
-#   `workflow.gate_timeout` (seconds) is the per-gate limit for this and for the preflight baseline.
+#   `workflow.gate_timeout` (seconds) is the per-gate limit for this and for the preflight baseline;
+#   without it the limit is learned (1.5x the slowest gate this project has recorded).
+#   Before the suites it names the lessons the DIFF activated that the cycle was never handed (exit 1
+#   once; the oficio list is computed before any code exists). Each gate's whole output goes to a log
+#   under $TMPDIR/kuraka-gates/ and the failing tests are printed. The record carries `code`, a hash of
+#   the code's CONTENT: `kuraka-preflight --tests` takes a green full run over the same code as the
+#   baseline instead of measuring it again (`--sin-reusar` forces the run).
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

@@ -27,6 +27,20 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Lo que costó el tercer ciclo Directo (editorial C19b, 2026-11-29).** 5 h 29 hasta los gates, ~3 h 15 en
+  cinco suites completas de backend de 36–49 minutos.
+  - `kuraka-gates`: antes de las suites nombra las lecciones que el DIFF activó y el ciclo no había recibido
+    (sale 1 una vez). El oficio corre antes de que exista código: `LL-011` tenía alcance por ruta, no llegó, y
+    tres pruebas de registro sin actualizar costaron dos suites completas.
+  - `kuraka-gates`: guarda la salida completa de cada gate y muestra las pruebas fallidas. La sesión repitió
+    una suite de 48 minutos solo para saber cuáles eran.
+  - `kuraka-gates` y `kuraka-oficio`: el aviso de corte `✂` sale también en rojo y antes de construir; el
+    skill pide los gates rápidos al final de cada capa. La sesión se midió por primera vez con 692K.
+  - `kuraka-preflight --tests`: toma como línea base el último verde completo sobre el mismo código (huella
+    de contenido `code` en `GATES-*.json`; `--sin-reusar` la mide). Sin `workflow.gate_timeout`, el límite se
+    aprende de lo que ya tardaron los gates del proyecto: la línea base se cortó a los 900 s y se repitió.
+  - Archivos sin seguimiento listados uno por uno (`git status -uall`): un directorio nuevo no activaba rutas.
+
 - **Memoria con alcance, consultable y con caducidad (2026-11-29).** Origen: editorial tenía 54 lecciones y una
   capa de ~49 K palabras, todas con alcance por AGENTE y ninguna por código.
   - Lecciones con `paths:` / `keywords:`: `kuraka-oficio --req` solo lista las que el cambio activa (archivos

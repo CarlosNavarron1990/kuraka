@@ -153,6 +153,13 @@ never by hand in between. If the preflight's baseline took more than ~10
 minutes, say so to the user now: each extra full run is that wait again (one
 cycle spent 2 h 40 of 3 h 55 waiting on five runs of a 32-minute suite).
 
+**At the end of each layer** (schema and models · services · endpoints ·
+frontend) run the quick gates only — seconds, not the suites:
+`python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ> --solo lint_cmd,typecheck_cmd`.
+It also names the lessons your diff has just activated (read them now, while
+the layer is open) and prints `✂` once the session is heavy — a session that
+first measured itself at the final gates was already at 690K.
+
 Keep tool output out of the conversation: send long command output to a file
 and read its tail; never `cat` a whole file you only need a function of. What
 enters the context is re-read on every later turn.
@@ -201,7 +208,10 @@ python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ>
 It runs every `test_cmd` / `lint_cmd` / `typecheck_cmd` of the config plus
 `workflow.pre_review_cmd`, and writes `checkpoints/GATES-<REQ>.json`. Exit 0 is
 the only way into §4. It runs the cheap gates first and does not start the test
-suites while one of them is red. If it prints a `✂` line, the session is heavy
+suites while one of them is red — or while a lesson your diff activated is
+unread (`📌`: read it, apply it, run the script again). On a red suite it prints
+the failing tests and the path of the whole output: read THAT file; never
+re-run a suite to learn which test failed. If it prints a `✂` line, the session is heavy
 enough that the rest of the cycle is cheaper in a new one: write `## Estado` in
 the REQ (what is done, what §4 must review, open decisions), tell the user, and
 stop — they continue with `/kuraka-directo --continuar <REQ>`. With a size-S/M

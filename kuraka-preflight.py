@@ -20,6 +20,7 @@ blocker, 2 = usage error. Standalone Python 3, no dependencies.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -334,6 +335,71 @@ def gate_timeout(cfg: dict, default: int) -> int:
         return default
 
 
+PLATFORM_DIRS = (".claude", ".agents", ".agent", ".cursor", ".codex")
+
+
+def code_fingerprint(root: Path) -> str:
+    """Hash of the CONTENT of every tracked + untracked file outside the process
+    docs and the platform dirs. Unlike HEAD it survives a commit or a merge that
+    changes no code: the gates of a cycle, measured before its commit, describe
+    the very tree the next cycle starts from."""
+    rc, out = sh(["git", "ls-files", "-co", "--exclude-standard", "-z"], root, timeout=60)
+    if rc != 0:
+        return ""
+    docs = kc.config_docs_root(root).strip("/") + "/"
+    names = sorted({n for n in out.split("\0") if n and not n.startswith(docs)
+                    and n.split("/", 1)[0] not in PLATFORM_DIRS and not n.rsplit("/", 1)[-1].startswith("._")})
+    present = [n for n in names if (root / n).is_file()]
+    try:
+        r = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=str(root), input="\n".join(present),
+                           capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0:
+        return ""
+    return hashlib.sha256(("\n".join(names) + "\0" + r.stdout).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def past_gates(root: Path) -> list:
+    """Every GATES-*.json this project has recorded, newest first."""
+    rows = []
+    for p in (root / kc.config_docs_root(root) / "checkpoints").glob("GATES-*.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(d, dict):
+            rows.append((str(d.get("ran_at") or ""), p.name, d))
+    return [(n, d) for _, n, d in sorted(rows, key=lambda r: r[0], reverse=True)]
+
+
+def observed_timeout(root: Path, default: int) -> int:
+    """The limit a gate needs, learned from what the gates of this project have
+    already taken: 1.5x the slowest finished run, never under the default."""
+    slow = 0.0
+    for _, d in past_gates(root):
+        for g in d.get("gates") or []:
+            if isinstance(g, dict) and g.get("exit") not in (None, 124):
+                slow = max(slow, float(g.get("seconds") or 0))
+    return max(default, int(slow * 1.5))
+
+
+def reusable_baseline(root: Path, gates: list, kinds: tuple) -> "tuple[list, str]":
+    """The last GREEN full gates run over this exact code, as the baseline —
+    C19b spent 51 minutes re-measuring a tree whose green was one hour old."""
+    code = code_fingerprint(root)
+    if not code:
+        return [], ""
+    wanted = {f"{side}.{kind}" for side, kind, _ in gates if kind in kinds}
+    for name, d in past_gates(root):
+        if not d.get("green") or d.get("partial") or d.get("code") != code:
+            continue
+        got = [dict(g, reused_from=name) for g in d.get("gates") or [] if g.get("gate") in wanted and g.get("exit") == 0]
+        if wanted and {g["gate"] for g in got} == wanted:
+            return got, name
+    return [], ""
+
+
 def run_baseline(root: Path, gates: list, kinds: tuple, timeout: int, rep: Report, ack: str) -> list:
     results = []
     for side, kind, cmd in gates:
@@ -368,6 +434,8 @@ def main() -> int:
     ap.add_argument("--mode", default="", help="modo del ciclo (normal | lite | reduced | …)")
     ap.add_argument("--size", default="", help="tamaño declarado: S | M | L")
     ap.add_argument("--tests", action="store_true", help="correr los test_cmd como línea base")
+    ap.add_argument("--sin-reusar", action="store_true",
+                    help="medir la línea base aunque exista un verde registrado sobre este mismo código")
     ap.add_argument("--gates", action="store_true", help="línea base de tests + lint + typecheck")
     ap.add_argument("--timeout", type=int, default=0,
                     help="segundos por gate de línea base (por defecto workflow.gate_timeout del config, o 900)")
@@ -404,8 +472,15 @@ def main() -> int:
     baseline = []
     if args.tests or args.gates:
         kinds = ("test_cmd", "lint_cmd", "typecheck_cmd") if args.gates else ("test_cmd",)
-        baseline = run_baseline(root, gates, kinds, args.timeout or gate_timeout(cfg, 900), rep,
-                                args.permitir_base_roja.strip())
+        reused, src = ([], "") if args.sin_reusar else reusable_baseline(root, gates, kinds)
+        if reused:
+            baseline = reused
+            rep.add("baseline", OK, f"línea base tomada de {src}: gates en verde sobre este mismo código "
+                    f"({', '.join(g['gate'] for g in reused)}) — no se vuelve a correr", "--sin-reusar la mide de nuevo")
+        else:
+            baseline = run_baseline(root, gates, kinds,
+                                    args.timeout or gate_timeout(cfg, observed_timeout(root, 900)), rep,
+                                    args.permitir_base_roja.strip())
     else:
         rep.add("baseline", INFO, "línea base de tests NO corrida (usá --tests)")
 

@@ -206,3 +206,58 @@ def test_directo_skill_uses_the_scripts_instead_of_self_reported_steps():
                    "Concurrency is designed once", "/kuraka-ronda"):
         assert needle in body, needle
     assert '"gates": [{"cmd"' not in body      # the model no longer types its own gate results
+
+
+# --- gates: late lessons, failing tests, reusable baseline ------------------------
+
+def _lesson(root: Path, name: str, extra: str) -> None:
+    d = root / ".claude" / "project" / "lessons-learned"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(f"---\nid: {name[:6]}\ntitle: registro de {name[:6]}\napplies_to: [backend-developer]\n{extra}---\ncuerpo\n")
+
+
+def test_gates_stop_before_the_suite_on_a_lesson_the_diff_activated_and_pass_the_next_time(tmp_path):
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"")
+    _lesson(root, "LL-011-registro.md", "paths: [backend/alembic/**]\n")
+    _lesson(root, "LL-012-otra.md", "paths: [frontend/**]\n")
+    _lesson(root, "LL-013-delegada.md", "paths: [backend/**]\nmodos: [delegado]\n")
+    (root / "backend" / "alembic").mkdir(parents=True)
+    (root / "backend" / "alembic" / "0002.py").write_text("x\n")
+    git(root, "init", "-q")
+    first = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    assert first.returncode == 1 and "LL-011-registro.md" in first.stdout, first.stdout
+    assert "LL-012" not in first.stdout and "LL-013" not in first.stdout
+    assert not (root / "suite-ran").exists()
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert rec["green"] is False and rec["lecciones_tardias"] == ["LL-011-registro.md"]
+    second = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    assert second.returncode == 0 and "📌" not in second.stdout, second.stdout
+
+
+def test_a_red_suite_names_its_failing_tests_and_keeps_the_whole_output(tmp_path):
+    noise = "; ".join(f"print('ruido {i}')" for i in range(3))
+    root = project(tmp_path, test=f"-c \"{noise}; print('FAILED tests/test_a.py::test_x - assert 1 == 2'); "
+                                  f"[print('linea', i) for i in range(40)]; raise SystemExit(1)\"")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    assert r.returncode == 1 and "FAILED tests/test_a.py::test_x" in r.stdout, r.stdout
+    gate = [g for g in json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())["gates"]
+            if g["exit"] == 1][0]
+    assert gate["failed"] == ["FAILED tests/test_a.py::test_x - assert 1 == 2"]
+    assert "ruido 0" in Path(gate["log"]).read_text()
+
+
+def test_the_baseline_is_taken_from_a_green_gates_run_over_the_same_code(tmp_path):
+    root = project(tmp_path, test="-c \"open('runs','a').write('x')\"")
+    git(root, "init", "-q"), git(root, "add", "-A"), git(root, "commit", "-qm", "base")
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-0").returncode == 0
+    runs = len((root / "runs").read_text())
+    git(root, "add", "-A"), git(root, "commit", "-qm", "cierre del ciclo anterior")   # a commit changes no code
+    r = run("kuraka-preflight.py", str(root), "--req", "REQ-1", "--mode", "directo", "--size", "S", "--tests")
+    pre = json.loads((root / "docs/process/checkpoints/PREFLIGHT-REQ-1.json").read_text())
+    assert "GATES-REQ-0.json" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert pre["baseline"] and pre["baseline"][0]["reused_from"] == "GATES-REQ-0.json"
+    assert len((root / "runs").read_text()) == runs
+    (root / "backend").mkdir(exist_ok=True)
+    (root / "backend" / "nuevo.py").write_text("x = 1\n")                             # the code moved: measure again
+    run("kuraka-preflight.py", str(root), "--req", "REQ-2", "--mode", "directo", "--size", "S", "--tests")
+    assert len((root / "runs").read_text()) == runs + 1
