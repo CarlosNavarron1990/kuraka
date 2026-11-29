@@ -27,6 +27,16 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Memoria con alcance, consultable y con caducidad (2026-11-29).** Origen: editorial tenía 54 lecciones y una
+  capa de ~49 K palabras, todas con alcance por AGENTE y ninguna por código.
+  - Lecciones con `paths:` / `keywords:`: `kuraka-oficio --req` solo lista las que el cambio activa (archivos
+    cambiados, `--archivos`, rutas y texto del REQ). Sin alcance declarado, se listan como antes.
+  - `kuraka-memoria.py buscar`: índice FTS5 de lecciones, retros y ajustes de todos los proyectos del store;
+    `kuraka-oficio --req` sugiere hasta 3 lecciones de OTROS proyectos.
+  - Registro de uso (`lessons-learned/USO.json`): entregas por ciclo y `sirvio`; `caducas` lista las que no sirven
+    en N ciclos (`--archivar` las mueve a `archivo/`) y las que sirvieron 2+ veces, candidatas a chequeo.
+  - `sugerir-rutas`: propone `paths:` desde las rutas que cada lección nombra; no escribe sin `--aplicar`.
+
 - **Directo tras el segundo ciclo real (editorial C19a, 2026-11-28: 13,9 M ponderados, 3 h 55 min, 0 bloqueantes).**
   El proceso se cumplió; el costo no bajó (contexto de 71 K a 685 K, 87 M de lectura de caché) y el 68 % del tiempo
   fue esperar cinco corridas de una suite de 32 minutos.

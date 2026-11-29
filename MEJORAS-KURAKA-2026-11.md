@@ -471,3 +471,23 @@ real por ciclo y los gates medidos por script.
    Kuraka.
 9. **Ciclo delegado solo donde rinde:** discovery, arquitectura, auditorías y
    proyectos nuevos. Tickets sobre código existente, en Directo.
+
+### 9.5 Memoria (implementado el 2026-11-29)
+
+Problema medido: editorial tenía 54 lecciones y una capa de ~49 K palabras, con
+alcance por agente y ninguna por código; nada caducaba.
+
+- **Alcance por código.** Una lección con `paths:` o `keywords:` en su
+  encabezado solo se lista cuando el cambio la activa (`kuraka-oficio --req`).
+  Sin alcance declarado se comporta como antes.
+- **Índice entre proyectos.** `kuraka-memoria.py buscar` consulta lecciones,
+  retros y ajustes de todo el store (SQLite con búsqueda de texto, sin servidor).
+  `kuraka-oficio --req` sugiere hasta tres lecciones de otros proyectos.
+- **Uso y caducidad.** Cada entrega queda registrada; el cierre marca las que
+  sirvieron (`sirvio`); `caducas` lista las que no sirven en N ciclos y las que
+  sirvieron dos o más veces, que deben pasar a ser un chequeo.
+- **Migración.** `sugerir-rutas` propone el alcance desde las rutas que cada
+  lección nombra; no escribe sin `--aplicar`.
+
+Sin verificar: el efecto real en tokens (hace falta un ciclo con las lecciones
+ya migradas) y la calidad de las rutas propuestas, que hay que revisar a mano.

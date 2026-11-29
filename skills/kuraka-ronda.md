@@ -40,7 +40,7 @@ Read the review itself (`gh pr view <num> --json reviews,comments`, or the text
 the user pasted) and save it verbatim to
 `${architecture.paths.docs_process_root}/sources/<REQ>-revision.md`. Work from
 that file. Read the reading list for the layers involved:
-`python3 "${KURAKA_VAULT}/kuraka-oficio.py" <project-root> --capas <…>`.
+`python3 "${KURAKA_VAULT}/kuraka-oficio.py" <project-root> --req <REQ> --capas <…>`.
 
 ## 1. One table, agreed once
 

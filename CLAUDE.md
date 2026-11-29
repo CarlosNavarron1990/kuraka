@@ -145,7 +145,14 @@ python3 kuraka-testlock.py verify <root> --req REQ --all   # + the locks of ever
 python3 kuraka-testlock.py unlock <root> --req REQ --file F --motivo "..." --aprobado-por user --cita "<user's words>"
 
 # Directo / Ronda helpers (0 tokens; the skills call them by path)
-python3 kuraka-oficio.py <root> [--capas backend,frontend,tests,migraciones]   # what to read before implementing
+python3 kuraka-oficio.py <root> [--req REQ] [--capas backend,frontend,tests,migraciones]   # what to read before implementing;
+#   a lesson with `paths:`/`keywords:` in its frontmatter is listed only when the change activates it
+# Cross-project memory: FTS index over every project's lessons, retros and user adjustments
+# (projects/.memoria.sqlite, rebuilt by itself), plus the usage record that says which lessons still earn their place.
+python3 kuraka-memoria.py buscar "<texto>" [--proyecto S] [--otros-de S] [--tipo leccion|retro|ajuste]
+python3 kuraka-memoria.py sirvio <root> --req REQ <LL-id>...     # the lessons that changed what the cycle did
+python3 kuraka-memoria.py caducas <root> [--ciclos 8] [--archivar]   # not useful in N cycles -> lessons-learned/archivo/
+python3 kuraka-memoria.py sugerir-rutas <root> [--aplicar]       # propose `paths:` from the code each lesson names
 python3 kuraka-gates.py <root> --req REQ [--todo]                              # run + RECORD the config gates (GATES-<REQ>.json);
 #   cheap gates first, the suites do not start while one is red; on green it says when the session
 #   is heavy enough to cut (`/kuraka-directo --continuar REQ` in a new session: re-run the preflight

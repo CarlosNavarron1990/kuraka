@@ -124,8 +124,15 @@ Two things in that document are checked again before the review (§3):
 First, the craft of the layers you are about to touch:
 
 ```bash
-python3 "${KURAKA_VAULT}/kuraka-oficio.py" <project-root> --capas <backend,frontend,tests,migraciones>
+python3 "${KURAKA_VAULT}/kuraka-oficio.py" <project-root> --req <REQ> --capas <backend,frontend,tests,migraciones>
 ```
+
+With `--req` it reads the REQ document, lists only the lessons whose scope the
+change activates, and suggests what OTHER projects learned about the same
+thing (`?` lines — read one only if its title is your case). For a risk you
+are about to take that nothing listed covers (a locking migration, a new
+external client, a scheduled job), ask the memory of every project first:
+`python3 "${KURAKA_VAULT}/kuraka-memoria.py" buscar "<texto>"`.
 
 Read what it lists — the developer rules, the project's additions for that
 developer, the lessons that name it and the checks the reviewer will apply.
@@ -252,6 +259,13 @@ was done, the adjustments of §5 and — for each `falto-*` — the question or
 check that would have caught it (that line is the lesson; add it to the
 project layer only if it is the second time it happens), what stays
 UNVERIFIED, and `## Confidence: HIGH|MEDIUM|LOW` as the final line.
+
+Say which lessons actually changed what you did — that record decides which
+ones stay loaded: `python3 "${KURAKA_VAULT}/kuraka-memoria.py" sirvio
+<project-root> --req <REQ> <LL-id> …` (none is a valid answer; do not credit a
+lesson you merely read). A NEW lesson is written with `paths:` and/or
+`keywords:` in its frontmatter — the code that should activate it — or with a
+line saying why it applies everywhere.
 
 Set `status` to `closed` in `.claude/directo/<REQ>.json`, then:
 
