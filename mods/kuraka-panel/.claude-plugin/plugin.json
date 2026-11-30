@@ -1,0 +1,14 @@
+{
+  "name": "kuraka-panel",
+  "version": "0.1.0",
+  "description": "Mapa del ciclo Kuraka Directo: relevo, gates, revisión y lo que te necesita, leído de los archivos del ciclo.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "proyecto": {
+      "type": "string",
+      "title": "Proyecto",
+      "description": "Carpeta del proyecto a seguir. Vacío: la carpeta de esta sesión.",
+      "default": ""
+    }
+  }
+}

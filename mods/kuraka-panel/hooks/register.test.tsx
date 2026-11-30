@@ -1,0 +1,113 @@
+import { expect, test } from 'claude-code/testing'
+
+const REQ = 'REQ-20261130-C20b-traslados'
+const NOW = Date.parse('2026-11-30T20:00:00Z')
+
+// Un ciclo a mitad: sesión 1 cortó, sesión 2 trabajando, gates rápidos en verde
+// con la suite diferida, dos revisores entregados y una decisión pendiente.
+const FILES: Record<string, string> = {
+  './kuraka.config.yaml': 'architecture:\n  paths:\n    docs_process_root: docs/process/\n',
+  [`./.claude/directo/${REQ}.json`]: JSON.stringify({ mode: 'directo', cycle_id: REQ, status: 'active', objective: 'Traslados' }),
+  [`./.claude/directo/${REQ}.relevo.jsonl`]: JSON.stringify({ n: 1, seconds: 3720, cost_usd: 4.2, siguiente: 'continuar', motivo: 'falta la capa 4' }) + '\n',
+  [`./docs/process/checkpoints/PREFLIGHT-${REQ}.json`]: JSON.stringify({ size: 'L', started_at: '2026-11-30T17:22:00Z' }),
+  [`./docs/process/checkpoints/GATES-${REQ}.json`]: JSON.stringify({
+    green: true, partial: true, ran_at: '2026-11-30T19:40:00Z', lecciones_tardias: ['LL-011-registros.md'],
+    gates: [{ gate: 'backend.lint_cmd', exit: 0, seconds: 2 }, { gate: 'workflow.smoke_cmd', exit: 0, seconds: 41 },
+      { gate: 'backend.test_cmd', exit: null, seconds: 0, deferred: true }],
+  }),
+  [`./docs/process/${REQ}.md`]: `# ${REQ}\n## Estado\nSesión 2 en la capa 4.\n## Pendiente del usuario\n- ¿El colegio de destino ve el historial de salud?\n`,
+  [`./docs/process/reviews/${REQ}-code-reviewer.md`]: '# Code Review\n**Verdict:** CHANGES_REQUIRED\n',
+  [`./docs/process/reviews/${REQ}-migration-reviewer.md`]: '# Migration\nVerdict: APPROVED\n',
+  './.claude/project/lessons-learned/USO.json': JSON.stringify({ lecciones: { 'LL-011-registros.md': { entregas: [REQ] } } }),
+}
+const DIRS: Record<string, string[]> = {
+  './.claude/directo': [`${REQ}.json`, `${REQ}.relevo.jsonl`, `${REQ}.relevo.lock`, `${REQ}.owner`],
+  './docs/process/reviews': [`${REQ}-code-reviewer.md`, `${REQ}-migration-reviewer.md`],
+}
+
+// el motor resuelve las rutas contra la carpeta de la sesión
+const hit = (m: Record<string, unknown>, p: string) => Object.keys(m).find(k => p === k || p.endsWith(k.slice(1)))
+
+function engine(on: any) {
+  on('command.register', () => ({ value: { command: 'kuraka-panel' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 84_000, window: 1_000_000 }, rateLimits: [] } }))
+  on('fs.read', (_: unknown, e: any) => (hit(FILES, e.path) !== undefined ? { value: FILES[hit(FILES, e.path)!] } : { deny: `${e.path} failed: ENOENT` }))
+  on('fs.list', (_: unknown, e: any) => (hit(DIRS, e.path) !== undefined
+    ? { value: (DIRS[hit(DIRS, e.path)!] ?? []).map(name => ({ name, kind: 'file', size: 1, mtimeMs: NOW, isLink: false })) }
+    : { deny: `${e.path} failed: ENOENT` }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: e.path.endsWith('.relevo.lock') }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: NOW - 14 * 60_000, isLink: false } }))
+}
+
+const PANE = {
+  plugin: 'kuraka-panel', component: 'Pane', requestId: 'kuraka', surface: 'terminal',
+  props: { title: 'Kuraka', isFocused: false, bodyColumns: 96, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+} as const
+
+test('el panel muestra el relevo, los gates, la revisión y lo que te necesita', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE as any)
+
+  expect((await ui.find({ type: 'Text', text: /KURAKA · C20B-TRASLADOS/ }))?.text).toContain('C20B')
+  expect((await ui.find({ type: 'Text', text: /te necesita/ }))?.text).toContain('historial de salud')
+  expect((await ui.find({ type: 'Text', text: /siguió en otra/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /trabajando/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /suite pendiente/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /diferida/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /LL-011/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /code-reviewer/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /TE NECESITA/ }))).toBeTruthy()
+  await ui.unmount()
+})
+
+test('la banda sobre el prompt resume el ciclo en una fila', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'kuraka-panel', component: 'AbovePrompt', surface: 'terminal', props: {} } as any)
+  expect((await ui.find({ type: 'Text', text: /te necesita/ }))?.text).toContain('historial')
+  expect((await ui.find({ type: 'Text', text: /gates 2\/2/ }))).toBeTruthy()
+  await ui.unmount()
+})
+
+test('sin ciclo Directo el panel lo dice y la banda no aparece', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'kuraka-panel' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: undefined }))
+  on('fs.read', (_: unknown, e: any) => ({ deny: `${e.path} failed: ENOENT` }))
+  on('fs.list', (_: unknown, e: any) => ({ deny: `${e.path} failed: ENOENT` }))
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE as any)
+  expect((await ui.find({ type: 'Text', text: /No hay ciclo Directo/ }))).toBeTruthy()
+  await ui.unmount()
+})
+
+test('avisa de una sesión de Kuraka que trabaja sin haber abierto el ciclo', async ($, on) => {
+  const CLOSED: Record<string, string> = { ...FILES, [`./.claude/directo/${REQ}.json`]: JSON.stringify({ cycle_id: REQ, status: 'closed' }) }
+  const TDIR = '/home/u/.claude/projects/-p'
+  on('command.register', () => ({ value: { command: 'kuraka-panel' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1000, window: 1_000_000 }, rateLimits: [] } }))
+  on('session.info', () => ({ value: { transcriptPath: '/home/u/.claude/projects/-otra/abc.jsonl' } }))
+  on('fs.read', (_: unknown, e: any) => (e.path === `${TDIR}/nueva.jsonl`
+    ? { value: '{"message":{"content":"<command-message>kuraka-directo</command-message>\\n<command-name>/kuraka-directo</command-name>\\n<command-args>Ratificación c20b</command-args>"}}' }
+    : hit(CLOSED, e.path) !== undefined ? { value: CLOSED[hit(CLOSED, e.path)!] ?? "" } : { deny: `${e.path} failed: ENOENT` }))
+  on('fs.list', (_: unknown, e: any) => (e.path === TDIR
+    ? { value: [{ name: 'nueva.jsonl', kind: 'file', size: 1, mtimeMs: NOW - 60_000, isLink: false }] }
+    : hit(DIRS, e.path) !== undefined ? { value: (DIRS[hit(DIRS, e.path)!] ?? []).map(name => ({ name, kind: 'file', size: 1, mtimeMs: NOW, isLink: false })) }
+    : { deny: `${e.path} failed: ENOENT` }))
+  on('fs.exists', () => ({ value: false }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: NOW, isLink: false } }))
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'kuraka-panel', component: 'AbovePrompt', surface: 'terminal', props: {} } as any)
+  expect((await ui.find({ type: 'Text', text: /sin abrir el ciclo/ }))?.text).toContain('Ratificación c20b')
+  await ui.unmount()
+})

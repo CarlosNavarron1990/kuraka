@@ -1,0 +1,11 @@
+{
+  "name": "kuraka",
+  "owner": { "name": "Kuraka" },
+  "plugins": [
+    {
+      "name": "kuraka-panel",
+      "source": "./kuraka-panel",
+      "description": "Mapa del ciclo Kuraka Directo: relevo, gates, revisión y lo que te necesita."
+    }
+  ]
+}
