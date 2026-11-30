@@ -27,6 +27,11 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **`skills/kuraka-directo.md` §0: el preflight es la PRIMERA llamada, antes de leer código o documentos.** Un ciclo
+  (editorial C20b, 2026-11-30) leyó código varios minutos antes de abrirse: sin preflight ni declaración el ciclo
+  no existe para el guard, el reloj, el gasto ni el panel de Kuraka (mod en desarrollo, que ahora avisa de una
+  sesión de Kuraka trabajando sin ciclo abierto).
+
 - **Relevo: el ciclo Directo sigue solo en sesiones nuevas (`kuraka-relevo.py`, `kuraka relevo`).** C20 necesitó
   cuatro sesiones con `/clear` y `--continuar` a mano. Ahora la sesión interactiva hace §0–§1 con el usuario y lanza
   el relevo en segundo plano; el relevo abre sesiones `claude -p` con contexto limpio, cada una marca qué sigue

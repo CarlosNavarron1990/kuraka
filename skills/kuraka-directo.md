@@ -38,9 +38,13 @@ did other work (a discovery, an architecture pass, another cycle), say so and
 recommend a fresh one before going on: every turn of the cycle would re-read
 that context (the preflight measures it and warns).
 
-`<REQ>` = `REQ-<YYYYMMDD>-<ticket-or-slug>`. The preflight is the FIRST action
-of the cycle, before any question or edit — the write guard refuses code edits
-until it exists.
+`<REQ>` = `REQ-<YYYYMMDD>-<ticket-or-slug>`. **The preflight is your FIRST tool
+call — before reading a single file of code or docs, before any question or
+edit.** Until it runs the cycle does not exist: the write guard refuses code
+edits, the cycle's clock and spend are not measured from its start, and the
+Kuraka panel shows the user nothing. Name the REQ from the request as given;
+understanding the code is §1, after it. (One cycle read code for minutes
+before opening it, and the user watched an empty panel.)
 
 ```bash
 python3 "${KURAKA_VAULT}/kuraka-preflight.py" <project-root> --req <REQ> --mode directo --size <S|M|L> --tests
