@@ -87,8 +87,9 @@ async function orphanSession($: E, root: string, now: number): Promise<string> {
 async function snapshot($: E, root: string): Promise<Snap | null> {
   const dir = `${root}/.claude/directo`
   let entries: { name: string; mtimeMs: number }[] = []
-  try { entries = await $.fs.list(dir) } catch { return null }
+  try { entries = await $.fs.list(dir) } catch (err) { mem.diag += ` · no pude listar ${dir}: ${String((err as Error)?.message || err).slice(0, 160)}`; return null }
   const decls = entries.filter(e => /^REQ-.*\.json$/.test(e.name) && !e.name.includes('.relevo'))
+  mem.diag += ` · ${entries.length} archivos en ${dir}, ${decls.length} ciclos`
   if (!decls.length) return null
   const cfg = await text($, `${root}/kuraka.config.yaml`)
   const docs = `${root}/${(cfg.match(/docs_process_root:\s*["']?([^"'\s#]+)/)?.[1] || 'docs/process').replace(/\/$/, '')}`
@@ -208,11 +209,29 @@ function ctxBar(k: number, n: number): { on: string; off: string; tick: boolean;
   return { on: '█'.repeat(f), off: '░'.repeat(cut - f), tick: true, tail: '░'.repeat(n - cut - 1), color }
 }
 
-const mem = { root: '.', cwd: '', lastKey: '', lastMood: '', ctx: {} as Record<string, number> }
+const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', ctx: {} as Record<string, number> }
+
+// La raíz del proyecto: la carpeta con kuraka.config.yaml, subiendo desde donde
+// arrancó la sesión. Una ruta relativa no sirve: la sesión hace `cd backend/` y
+// el directorio de trabajo la sigue.
+async function findRoot($: E, start: string): Promise<string> {
+  let dir = start.replace(/\/$/, '')
+  for (let k = 0; k < 8 && dir.startsWith('/'); k++) {
+    if (await $.fs.exists(`${dir}/kuraka.config.yaml`).catch(() => false)) return dir
+    const up = dir.slice(0, dir.lastIndexOf('/'))
+    if (!up || up === dir) break
+    dir = up
+  }
+  return ''
+}
 
 async function refresh($: E) {
-  const here = await $.fs.exists('.claude/directo').catch(() => false)
-  const s = await snapshot($, here ? '.' : mem.root).catch(() => null)
+  if (!mem.cwd) mem.cwd = String((await $.env.get('PWD').catch(() => '')) || '')
+  const base = await findRoot($, mem.cwd)
+  const here = base ? await $.fs.exists(`${base}/.claude/directo`).catch(() => false) : false
+  const root = here ? base : mem.root !== '.' ? mem.root : base || '.'
+  mem.diag = `carpeta ${root === '.' ? `de la sesión (${mem.cwd || '?'})` : root}`
+  const s = await snapshot($, root).catch((err: unknown) => { mem.diag += ` · error: ${String((err as Error)?.message || err).slice(0, 200)}`; return null })
   const key = JSON.stringify(s)
   if (key === mem.lastKey) return
   mem.lastKey = key
@@ -233,8 +252,8 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     mem.cwd = String((e as { cwd?: string }).cwd || '')
-    if ((e as { isInteractive?: boolean }).isInteractive === false) return next(e)
     await $.command.register({ name: 'kuraka-panel', description: 'Abre el mapa del ciclo Kuraka Directo' })
+    if ((e as { isInteractive?: boolean }).isInteractive === false) return next(e)
     await refresh($)
     $.clock.every(POLL_MS, () => { void refresh($) })
     $.clock.every(400, async () => {
@@ -249,7 +268,7 @@ export const register: Register = (on, options) => {
     await refresh($)
     await $.ui.open({ id: PANE, title: 'Kuraka', focus: true })
     const s = await read($, snapAtom)
-    return { text: s ? `Mapa de ${short(s.req)} abierto.` : `No hay ciclo Directo en ${root === '.' ? 'esta carpeta' : root}.` }
+    return { text: s ? `Mapa de ${short(s.req)} abierto.` : `No hay ciclo Directo (${mem.diag}).` }
   })
 
   // ----- la banda: una fila sobre el prompt -----
@@ -281,7 +300,8 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column" padding={1}>
           <Text bold>Kuraka</Text>
-          <Text dimColor>No hay ciclo Directo en {root === '.' ? 'esta carpeta' : root}.</Text>
+          <Text dimColor>No hay ciclo Directo.</Text>
+          <Text dimColor wrap="wrap">{mem.diag}</Text>
           <Text dimColor>Para seguir otro proyecto, poné su carpeta en /config → kuraka-panel → Proyecto.</Text>
         </Box>
       )
