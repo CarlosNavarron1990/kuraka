@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { GateRow, RelayRow, ReviewRow, Snap } from '../types'
+import type { GateRow, PermRow, RelayRow, ReviewRow, Snap } from '../types'
 
 // Mapa del ciclo Kuraka Directo. Solo LEE lo que los scripts de Kuraka ya
 // escriben (declaración, PREFLIGHT, GATES, historial del relevo, REQ, reviews,
@@ -13,7 +13,7 @@ const SP = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const MASCOT = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  ']
 const CUT = 300_000
 
-const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-1' })
+const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-2' })
 const frameAtom = atom({ plugin: 'kuraka-panel', key: 'frame' } as const, 0)
 
 // ---------- lectura ----------
@@ -173,13 +173,27 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
 
   const aj = await jsonl($, `${docs}/ajustes/AJUSTES-${req}.jsonl`)
 
+  // permisos que una sesión del relevo espera (kuraka-permisos.py)
+  const permDir = `${dir}/${req}.permisos`
+  const permisos: PermRow[] = []
+  try {
+    const names = (await $.fs.list(permDir)).map(e => e.name)
+    for (const n of names) {
+      if (!n.endsWith('.json') || n.endsWith('.respuesta.json') || n.startsWith('._')) continue
+      const r = await json($, `${permDir}/${n}`)
+      if (r?.estado === 'pendiente' && !names.includes(`${r.id}.respuesta.json`)) {
+        permisos.push({ id: String(r.id), resumen: String(r.resumen || ''), detalle: String(r.detalle || ''), at: String(r.pedido_en || '') })
+      }
+    }
+  } catch { /* sin pedidos */ }
+
   return {
     root, req, status, objective: String(active?.d?.objective || ''),
     size: String(pre.size || ''), startedAt: String(pre.started_at || ''),
     relayRunning, relaySince, relay, handoffNext: String(hand?.siguiente || ''), handoffMotivo: String(hand?.motivo || ''),
     pending, gates, gatesAt: String(g?.ran_at || ''), gatesGreen: g ? !!g.green : null, gatesPartial: !!g?.partial,
     late: (g?.lecciones_tardias || []).map((x: string) => x.slice(0, 6)), lessons, sirvio, reviews, estado,
-    accepted: aj.some(x => x.ev === 'aceptar'), orphan, mainCtx, relayCtx,
+    accepted: aj.some(x => x.ev === 'aceptar'), orphan, mainCtx, relayCtx, permisos, permDir,
   }
 }
 
@@ -192,6 +206,7 @@ const since = (iso: string, now: number) => { const t = Date.parse(iso); return 
 
 type Mood = 'bad' | 'warn' | 'ok' | 'run' | 'idle'
 function mood(s: Snap): [Mood, string] {
+  if (s.permisos.length) return ['bad', `el relevo espera tu permiso · ${s.permisos[0]?.resumen.replace(/\/[^ ]*\/(\.claude\/)/, '$1') ?? ''}`]
   if (s.orphan) return ['warn', `una sesión de Kuraka trabaja sin abrir el ciclo (no corrió el preflight) · ${s.orphan}`]
   if (s.status === 'abriendo') return ['idle', 'abriendo el ciclo · preguntas y escenarios con vos']
   if (s.status !== 'active') return ['ok', 'ciclo cerrado']
@@ -298,7 +313,7 @@ export const register: Register = (on, options) => {
 
   // ----- el panel -----
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const s = await read($, snapAtom)
     if (!s) {
       return (
@@ -378,6 +393,33 @@ export const register: Register = (on, options) => {
           <Text dimColor>{s.size ? `tamaño ${s.size} · ` : ''}{mins(since(s.startedAt, now))}</Text>
         </Box>
         <Text color={COLOR[m]} bold inverse={m === 'bad'} wrap="truncate-end">{m === 'run' ? SP[f % 10] : '●'} {t}</Text>
+
+        {s.permisos.length > 0 && (
+          <Box {...boxP} borderColor="error">
+            <Text bold color="error">⏸ EL RELEVO ESPERA TU PERMISO</Text>
+            {s.permisos.map((p, k) => (
+              <Box flexDirection="column" key={p.id} marginTop={k ? 1 : 0}>
+                <Text wrap="wrap">{p.resumen.replace(/\/[^ ]*\/(\.claude\/)/, '$1')}</Text>
+                {p.detalle.split('\n').slice(0, 6).map((l, j) => (
+                  <Text key={`${p.id}-${j}`} dimColor wrap="truncate-end">{l}</Text>
+                ))}
+                <Box flexDirection="row" gap={2}>
+                  <Button key={`ok-${p.id}`} label="Aprobar" variant="primary" hotkey={k === 0 ? 'a' : undefined}
+                    onPress={async () => {
+                      await $.fs.write(`${s.permDir}/${p.id}.respuesta.json`, JSON.stringify({ decision: 'aprobar', nota: '', por: 'panel' }))
+                      $.ui.toast('Permiso aprobado: el relevo sigue')
+                    }} />
+                  <Button key={`no-${p.id}`} label="Rechazar" hotkey={k === 0 ? 'r' : undefined}
+                    onPress={async () => {
+                      await $.fs.write(`${s.permDir}/${p.id}.respuesta.json`, JSON.stringify({ decision: 'rechazar', nota: '', por: 'panel' }))
+                      $.ui.toast('Permiso rechazado: el relevo lo deja para el cierre')
+                    }} />
+                </Box>
+              </Box>
+            ))}
+            <Text dimColor>o desde tu sesión: kuraka relevo --req {s.req} --aprobar ultimo</Text>
+          </Box>
+        )}
 
         <Box {...boxP} borderColor={s.relayRunning ? 'subtle' : 'text'}>
           <Box flexDirection="row" gap={2}>

@@ -55,6 +55,8 @@ sys.path.insert(0, str(HERE))
 import kuraka_common as kc  # noqa: E402
 
 NEXT = ("continuar", "usuario", "listo", "cerrado")
+PERM_SERVER = "kuraka_permisos"
+PERM_WAIT = 1800  # seconds a permission request waits for the user before it is refused
 SESSION_TIMEOUT = 6 * 3600
 
 ALLOW = [
@@ -79,6 +81,55 @@ DENY = [
     "Bash(rm -rf:*)", "Bash(sudo:*)", "Bash(docker system prune:*)", "Bash(docker volume rm:*)",
     "Bash(docker compose down -v:*)", "Bash(terraform apply:*)", "Bash(terraform destroy:*)",
 ]
+
+
+def permisos_dir(root: Path, req: str) -> Path:
+    return root / ".claude" / "directo" / f"{req}.permisos"
+
+
+def pending_permissions(root: Path, req: str) -> "list[dict]":
+    d = permisos_dir(root, req)
+    rows = []
+    for p in sorted(d.glob("*.json")) if d.is_dir() else []:
+        if p.name.endswith(".respuesta.json") or p.name.startswith("._"):
+            continue
+        r = _read(p)
+        if r.get("estado") == "pendiente" and not (d / f"{r.get('id')}.respuesta.json").exists():
+            rows.append(r)
+    return rows
+
+
+def answer(root: Path, req: str, pid: str, decision: str, nota: str) -> int:
+    pend = pending_permissions(root, req)
+    if pid in ("ultimo", "último") and pend:
+        pid = pend[-1]["id"]
+    if pid in ("todos", "all"):
+        ids = [r["id"] for r in pend]
+    else:
+        ids = [pid] if any(r["id"] == pid for r in pend) else []
+    if not ids:
+        print(f"❌ no hay un permiso pendiente «{pid}» en {req}", file=sys.stderr)
+        return 1
+    for i in ids:
+        (permisos_dir(root, req) / f"{i}.respuesta.json").write_text(json.dumps(
+            {"decision": decision, "nota": nota.strip(), "at": _now(),
+             "por": "sesión" if os.environ.get("CLAUDE_CODE_SESSION_ID") else "terminal"}, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        print(f"✓ {i}: {'aprobado' if decision == 'aprobar' else 'rechazado'}")
+    return 0
+
+
+def list_permissions(root: Path, req: str) -> int:
+    pend = pending_permissions(root, req)
+    if not pend:
+        print(f"sin permisos pendientes en {req}")
+        return 0
+    for r in pend:
+        print(f"· {r['id']}  {r['resumen']}  (pedido {r.get('pedido_en', '')})")
+        for line in str(r.get("detalle") or "").splitlines()[:8]:
+            print(f"    {line[:160]}")
+    print(f"→ kuraka relevo --req {req} --aprobar <id>|ultimo|todos   ·   --rechazar <id> [--nota \"…\"]")
+    return 3
 
 
 def directo_dir(root: Path) -> Path:
@@ -154,7 +205,12 @@ def claude_cmd(root: Path, req: str, model: str) -> "list[str]":
               f"Sesión de relevo sin supervisión. Vault: {HERE} · proyecto: {root}. Escribí estas rutas LITERALES "
               "en cada comando: los permisos rechazan cualquier comando con variables de shell ($VAR, ${VAR}, $(…)).")
     cmd = [exe, "-p", prompt, "--output-format", "json",
-           "--permission-mode", "acceptEdits", "--settings", json.dumps(permissions(root))]
+           "--permission-mode", "acceptEdits", "--settings", json.dumps(permissions(root)),
+           # what the lists do not settle is asked to the user, not refused (kuraka-permisos.py)
+           "--mcp-config", json.dumps({"mcpServers": {PERM_SERVER: {
+               "command": sys.executable, "args": [str(HERE / "kuraka-permisos.py"), str(root), "--req", req,
+                                                   "--espera", str(PERM_WAIT)]}}}),
+           "--permission-prompt-tool", f"mcp__{PERM_SERVER}__aprobar"]
     if model:
         cmd += ["--model", model]
     return cmd
@@ -165,6 +221,8 @@ def session_env(root: Path) -> dict:
            if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     env["KURAKA_RELEVO"] = "1"
     env["KURAKA_VAULT"] = str(HERE)
+    # a permission may wait for the user: the MCP call must outlive that wait
+    env.setdefault("MCP_TOOL_TIMEOUT", str((PERM_WAIT + 120) * 1000))
     return env
 
 
@@ -387,8 +445,20 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--marcar", choices=NEXT, help="lo usa la sesión de relevo al terminar")
     ap.add_argument("--motivo", default="")
     ap.add_argument("--pendiente", action="append", default=[], help="pregunta para el usuario (repetible)")
+    ap.add_argument("--permisos", action="store_true", help="listar los permisos que el relevo espera")
+    ap.add_argument("--aprobar", metavar="ID", help="aprobar un permiso pendiente (id, «ultimo» o «todos»)")
+    ap.add_argument("--rechazar", metavar="ID", help="rechazar un permiso pendiente")
+    ap.add_argument("--nota", default="", help="nota para la sesión al rechazar")
     a = ap.parse_args(argv)
     root = Path(a.root).expanduser().resolve()
+    if a.permisos or a.aprobar or a.rechazar:
+        if not a.req:
+            ap.error("--permisos/--aprobar/--rechazar necesitan --req")
+        if a.aprobar:
+            return answer(root, a.req, a.aprobar, "aprobar", a.nota)
+        if a.rechazar:
+            return answer(root, a.req, a.rechazar, "rechazar", a.nota)
+        return list_permissions(root, a.req)
     if a.marcar:
         if not a.req:
             ap.error("--marcar necesita --req")

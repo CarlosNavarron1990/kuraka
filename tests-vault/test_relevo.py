@@ -159,3 +159,79 @@ def test_a_relay_session_is_told_to_mark_the_cut_and_an_interactive_one_to_launc
         assert "--marcar continuar" in m.cut_how(root, "REQ-1")
     finally:
         os.environ.pop("KURAKA_RELEVO")
+
+
+# --- permisos: lo que las listas no resuelven lo decide el usuario ---------------
+
+def _perm_server(root: Path, wait: str = "30"):
+    p = subprocess.Popen([PY, str(VAULT / "kuraka-permisos.py"), str(root), "--req", "REQ-1", "--espera", wait],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}) + "\n")
+    p.stdin.flush()
+    assert json.loads(p.stdout.readline())["result"]["serverInfo"]["name"] == "kuraka-permisos"
+    return p
+
+
+def _ask(p, tool: str, inp: dict) -> None:
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                              "params": {"name": "aprobar", "arguments": {"tool_name": tool, "input": inp}}}) + "\n")
+    p.stdin.flush()
+
+
+def _verdict(p) -> dict:
+    return json.loads(json.loads(p.stdout.readline())["result"]["content"][0]["text"])
+
+
+def _wait_pending(root: Path, env: dict) -> str:
+    import time
+    for _ in range(60):
+        out = relevo(root, env, "--req", "REQ-1", "--permisos").stdout
+        if "· " in out:
+            return out
+        time.sleep(0.1)
+    raise AssertionError("el pedido nunca apareció")
+
+
+def test_a_permission_waits_for_the_user_and_is_applied_when_approved(tmp_path):
+    root, env = setup(tmp_path, "listo")
+    p = _perm_server(root)
+    edit = {"file_path": str(root / ".claude/project/conventions/api.md"), "old_string": "# api", "new_string": "# api\nC20b"}
+    _ask(p, "Edit", edit)
+    listed = _wait_pending(root, env)
+    assert ".claude/project/conventions/api.md" in listed and "+ # api" in listed
+    assert relevo(root, env, "--req", "REQ-1", "--aprobar", "ultimo").returncode == 0
+    v = _verdict(p)
+    assert v == {"behavior": "allow", "updatedInput": edit}
+    assert "sin permisos pendientes" in relevo(root, env, "--req", "REQ-1", "--permisos").stdout
+    rec = [json.loads(x.read_text()) for x in (root / ".claude/directo/REQ-1.permisos").glob("*.json")
+           if not x.name.endswith(".respuesta.json")]
+    assert rec[0]["estado"] == "aprobado"
+    p.kill()
+
+
+def test_a_rejected_or_unanswered_permission_is_refused_with_a_reason(tmp_path):
+    root, env = setup(tmp_path, "listo")
+    p = _perm_server(root)
+    _ask(p, "Bash", {"command": "terraform plan"})
+    _wait_pending(root, env)
+    relevo(root, env, "--req", "REQ-1", "--rechazar", "todos", "--nota", "no toca infra")
+    v = _verdict(p)
+    assert v["behavior"] == "deny" and "no toca infra" in v["message"] and "Para aplicar al cerrar" in v["message"]
+    p.kill()
+    q = _perm_server(root, wait="1")
+    _ask(q, "Edit", {"file_path": "x"})
+    v = _verdict(q)
+    assert v["behavior"] == "deny" and "Nadie respondió" in v["message"]
+    q.kill()
+
+
+def test_relay_sessions_ask_their_permissions_through_kuraka_permisos(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("relevo_p", VAULT / "kuraka-relevo.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    cmd = m.claude_cmd(tmp_path, "REQ-1", "")
+    assert cmd[cmd.index("--permission-prompt-tool") + 1] == "mcp__kuraka_permisos__aprobar"
+    cfg = json.loads(cmd[cmd.index("--mcp-config") + 1])["mcpServers"]["kuraka_permisos"]
+    assert cfg["args"][0].endswith("kuraka-permisos.py") and "REQ-1" in cfg["args"]
+    assert int(m.session_env(tmp_path)["MCP_TOOL_TIMEOUT"]) > m.PERM_WAIT * 1000

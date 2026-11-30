@@ -27,6 +27,15 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Permisos del relevo aprobados por el usuario (`kuraka-permisos.py`).** Lo que las listas del relevo no resuelven
+  ya no se rechaza: la sesión `claude -p` usa `--permission-prompt-tool` con un servidor MCP del vault que deja el
+  pedido en `.claude/directo/<REQ>.permisos/` y espera la respuesta (30 min; sin respuesta, rechazo con motivo y el
+  cambio va a `## Para aplicar al cerrar`). Se aprueba con los botones del panel `kuraka-panel` o con
+  `kuraka-relevo.py --aprobar|--rechazar`. Verificado con una sesión `claude -p` real: una edición en
+  `.claude/project/` (archivo sensible, que antes se rechazaba siempre) esperó, se aprobó desde otra terminal y se
+  aplicó. Sin verificar: que una espera de 30 min no la corte el límite de las llamadas MCP (se fija
+  `MCP_TOOL_TIMEOUT`).
+
 - **Relevo en vivo (editorial C20b, 2026-11-30).** `kuraka-gates`: una suite diferida ya no cuenta como roja ni
   frena la siguiente (la de frontend, 45 s, quedó sin correr «porque un gate rápido está en rojo»), y la retención
   es por suite: solo espera la que es lenta según sus propios registros. `skills/kuraka-directo.md`: una sesión de

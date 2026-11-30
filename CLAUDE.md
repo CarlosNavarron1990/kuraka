@@ -176,6 +176,11 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 # literal paths. Parts run in parallel (one git worktree + branch each) only with declared, disjoint `rutas`,
 # no migration and committed code; otherwise in sequence. Exit 0 listo · 3 waits for the user · 1 stopped.
 python3 kuraka-relevo.py <root> --req REQ | --partes REQ-a,REQ-b [--max-sesiones 8] [--modelo M]
+# What the relay's allow/deny lists do not settle (an edit under .claude/, which Claude Code treats as sensitive;
+# a command not listed) is not refused: the session's --permission-prompt-tool is kuraka-permisos.py (an MCP
+# server) that writes .claude/directo/<REQ>.permisos/<id>.json and WAITS for <id>.respuesta.json (30 min, then
+# refused). Answered from the Kuraka panel's buttons or:
+python3 kuraka-relevo.py <root> --req REQ --permisos | --aprobar <id|ultimo|todos> | --rechazar <id> [--nota "..."]
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

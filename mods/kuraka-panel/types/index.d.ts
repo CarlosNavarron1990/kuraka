@@ -1,6 +1,7 @@
 export type GateRow = { name: string; exit: number | null; seconds: number; note: string }
 export type RelayRow = { n: number; minutes: number; cost: number | null; next: string; motivo: string; ctx: number }
 export type ReviewRow = { agent: string; verdict: string }
+export type PermRow = { id: string; resumen: string; detalle: string; at: string }
 
 export type Snap = {
   root: string
@@ -28,6 +29,8 @@ export type Snap = {
   orphan: string
   mainCtx: number
   relayCtx: number
+  permisos: PermRow[]
+  permDir: string
 }
 
 declare module 'claude-code' {

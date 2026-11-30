@@ -20,6 +20,8 @@ const FILES: Record<string, string> = {
   [`./docs/process/reviews/${REQ}-migration-reviewer.md`]: '# Migration\nVerdict: APPROVED\n',
   './.claude/project/lessons-learned/USO.json': JSON.stringify({ lecciones: { 'LL-011-registros.md': { entregas: [REQ] } } }),
 }
+const PERM = { id: '153137-277', req: REQ, estado: 'pendiente', herramienta: 'Edit',
+  resumen: 'Edit /x/.claude/project/conventions/api-design.md', detalle: '- C20a\n+ C20a\nC20b: +10 rutas', pedido_en: '2026-11-30T19:59:00Z' }
 const DIRS: Record<string, string[]> = {
   './.claude/directo': [`${REQ}.json`, `${REQ}.relevo.jsonl`, `${REQ}.relevo.lock`, `${REQ}.owner`],
   './docs/process/reviews': [`${REQ}-code-reviewer.md`, `${REQ}-migration-reviewer.md`],
@@ -28,16 +30,16 @@ const DIRS: Record<string, string[]> = {
 // el motor resuelve las rutas contra la carpeta de la sesión
 const hit = (m: Record<string, unknown>, p: string) => Object.keys(m).find(k => p === k || p.endsWith(k.slice(1)))
 
-function engine(on: any) {
+function engine(on: any, files: Record<string, string> = FILES, dirs: Record<string, string[]> = DIRS) {
   on('command.register', () => ({ value: { command: 'kuraka-panel' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('clock.now', () => ({ value: NOW }))
   on('clock.every', () => ({ value: undefined }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 84_000, window: 1_000_000 }, rateLimits: [] } }))
-  on('fs.read', (_: unknown, e: any) => (hit(FILES, e.path) !== undefined ? { value: FILES[hit(FILES, e.path)!] } : { deny: `${e.path} failed: ENOENT` }))
-  on('fs.list', (_: unknown, e: any) => (hit(DIRS, e.path) !== undefined
-    ? { value: (DIRS[hit(DIRS, e.path)!] ?? []).map(name => ({ name, kind: 'file', size: 1, mtimeMs: NOW, isLink: false })) }
+  on('fs.read', (_: unknown, e: any) => (hit(files, e.path) !== undefined ? { value: files[hit(files, e.path)!] } : { deny: `${e.path} failed: ENOENT` }))
+  on('fs.list', (_: unknown, e: any) => (hit(dirs, e.path) !== undefined
+    ? { value: (dirs[hit(dirs, e.path)!] ?? []).map(name => ({ name, kind: 'file', size: 1, mtimeMs: NOW, isLink: false })) }
     : { deny: `${e.path} failed: ENOENT` }))
   on('fs.exists', (_: unknown, e: any) => ({ value: e.path.endsWith('.relevo.lock') }))
   on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: NOW - 14 * 60_000, isLink: false } }))
@@ -111,5 +113,21 @@ test('avisa de una sesión de Kuraka que trabaja sin haber abierto el ciclo', as
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ plugin: 'kuraka-panel', component: 'AbovePrompt', surface: 'terminal', props: {} } as any)
   expect((await ui.find({ type: 'Text', text: /sin abrir el ciclo/ }))?.text).toContain('Ratificación c20b')
+  await ui.unmount()
+})
+
+test('un permiso pendiente se ve arriba y se aprueba con un botón', async ($, on) => {
+  engine(on, { ...FILES, [`./.claude/directo/${REQ}.permisos/153137-277.json`]: JSON.stringify(PERM) },
+    { ...DIRS, [`./.claude/directo/${REQ}.permisos`]: ['153137-277.json'] })
+  const written: Record<string, string> = {}
+  on('fs.write', (_: unknown, e: any) => { written[e.path] = e.text; return { value: undefined } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE as any)
+  expect((await ui.find({ type: 'Text', text: /espera tu permiso/ }))?.text).toContain('.claude/project/conventions/api-design.md')
+  expect((await ui.find({ type: 'Text', text: /C20b: \+10 rutas/ }))).toBeTruthy()
+  await ui.press({ key: 'ok-153137-277' })
+  const [path, text] = Object.entries(written)[0] ?? ['', '']
+  expect(path).toContain(`${REQ}.permisos/153137-277.respuesta.json`)
+  expect(JSON.parse(text).decision).toBe('aprobar')
   await ui.unmount()
 })

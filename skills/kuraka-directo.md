@@ -295,7 +295,13 @@ python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --partes <REQ>a,<REQ>b
 ```
 
 Tell the user it is running and that they can watch `## Estado` in the REQ. Do
-not edit code while it runs. When it ends, read the REQ's `## Estado` and act on
+not edit code while it runs. A relay session that needs something its lists do
+not cover — an edit under `.claude/`, a command outside the allowed ones —
+**waits for the user's approval** instead of failing: the Kuraka panel shows it
+with Aprobar / Rechazar, and `kuraka-relevo.py <project-root> --req <REQ>
+--permisos` lists it. When the user tells you to approve or reject, run
+`--aprobar ultimo` (or `<id>`, or `todos`) / `--rechazar <id> --nota "<their
+words>"` — only on their words, never on your own judgement. When it ends, read the REQ's `## Estado` and act on
 the result:
 - `listo` → apply what the relay left under `## Para aplicar al cerrar` (edits
   to `.claude/` it could not make; no question to the user), then §5 here.
@@ -317,12 +323,12 @@ this document becomes that path. Never ask the user (the tool is denied); a deci
 belongs to them goes in the REQ under `## Pendiente del usuario` — each
 question with its options and your recommendation — and you end with
 `usuario`. A command the permissions denied is also `usuario`, naming the
-command — with one exception: **files under `.claude/` cannot be edited by an
-unattended session at all** (Claude Code treats them as sensitive and no
-permission rule unlocks them; verified 2026-11-30). A change there (a project
-convention, a lesson, an agent addition) is not a decision and not a blocker:
-write the exact text and its place under `## Para aplicar al cerrar` in the
-REQ and keep going. Keep `## Estado` current before ending; it is the only thing the next
+command — with one exception: an action outside your allow list (an edit
+under `.claude/`, which Claude Code treats as sensitive; a command not listed)
+is ASKED to the user through the relay's permission tool and your call waits
+for the answer. Approved, it runs; refused or unanswered (30 min), do not try
+another way: write the exact change and its place under `## Para aplicar al
+cerrar` in the REQ and keep going — it is not a blocker. Keep `## Estado` current before ending; it is the only thing the next
 session knows. The LAST thing you do is mark what comes next:
 
 ```bash
