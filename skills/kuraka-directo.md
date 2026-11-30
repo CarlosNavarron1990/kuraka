@@ -297,7 +297,8 @@ python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --partes <REQ>a,<REQ>b
 Tell the user it is running and that they can watch `## Estado` in the REQ. Do
 not edit code while it runs. When it ends, read the REQ's `## Estado` and act on
 the result:
-- `listo` → §5 with the user, here.
+- `listo` → apply what the relay left under `## Para aplicar al cerrar` (edits
+  to `.claude/` it could not make; no question to the user), then §5 here.
 - `usuario` → ask the pending questions (they are in the output and in the
   REQ) in ONE `AskUserQuestion`, write the answers verbatim in the REQ, and
   launch the relay again.
@@ -316,7 +317,12 @@ this document becomes that path. Never ask the user (the tool is denied); a deci
 belongs to them goes in the REQ under `## Pendiente del usuario` — each
 question with its options and your recommendation — and you end with
 `usuario`. A command the permissions denied is also `usuario`, naming the
-command. Keep `## Estado` current before ending; it is the only thing the next
+command — with one exception: **files under `.claude/` cannot be edited by an
+unattended session at all** (Claude Code treats them as sensitive and no
+permission rule unlocks them; verified 2026-11-30). A change there (a project
+convention, a lesson, an agent addition) is not a decision and not a blocker:
+write the exact text and its place under `## Para aplicar al cerrar` in the
+REQ and keep going. Keep `## Estado` current before ending; it is the only thing the next
 session knows. The LAST thing you do is mark what comes next:
 
 ```bash

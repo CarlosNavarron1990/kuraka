@@ -62,12 +62,13 @@ CUT_SESSION_TOKENS = 300_000  # above this, the review + validation turns cost m
 SLOW_SUITE_SECONDS = 300      # a suite slower than this runs once per cycle and never in a heavy session
 
 
-def slowest_suite(pre, root: Path) -> float:
-    """Seconds of the slowest finished test suite this project has recorded."""
+def slowest_suite(pre, root: Path, gate: str = "") -> float:
+    """Seconds of the slowest finished test suite this project has recorded (of `gate` alone when given)."""
     slow = 0.0
     for _, d in pre.past_gates(root):
         for g in d.get("gates") or []:
-            if isinstance(g, dict) and str(g.get("gate", "")).endswith(".test_cmd") and g.get("exit") not in (None, 124):
+            name = str(g.get("gate", "")) if isinstance(g, dict) else ""
+            if name.endswith(".test_cmd") and (not gate or name == gate) and g.get("exit") not in (None, 124):
                 slow = max(slow, float(g.get("seconds") or 0))
     return slow
 
@@ -216,12 +217,18 @@ def main(argv: "list[str] | None" = None) -> int:
     ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
     slow = slowest_suite(pre, root)
     has_suite = any(n.endswith(".test_cmd") for n, _ in todo)
-    hold = ""
-    if has_suite and slow > SLOW_SUITE_SECONDS and not a.todo:
+
+    def hold_for(gate: str) -> str:
+        """A SLOW suite (by its own records) waits; a fast one runs — C20b deferred a 45-second frontend
+        suite because the backend one took 58 minutes."""
+        own = slowest_suite(pre, root, gate)
+        if a.todo or own <= SLOW_SUITE_SECONDS:
+            return ""
         if a.pre_revision:
-            hold = (f"la suite tarda ~{int(slow // 60)} min: corre UNA vez, después de los arreglos de la revisión")
-        elif ctx >= CUT_SESSION_TOKENS and not a.sin_corte:
-            hold = (f"la sesión carga ~{ctx // 1000}K y la suite tarda ~{int(slow // 60)} min: la lanza la sesión nueva")
+            return f"la suite tarda ~{int(own // 60)} min: corre UNA vez, después de los arreglos de la revisión"
+        if ctx >= CUT_SESSION_TOKENS and not a.sin_corte:
+            return f"la sesión carga ~{ctx // 1000}K y la suite tarda ~{int(own // 60)} min: la lanza la sesión nueva"
+        return ""
     try:
         late = late_lessons(pre, root, a.req, a.platform)
     except Exception:
@@ -233,8 +240,10 @@ def main(argv: "list[str] | None" = None) -> int:
             print(f"       · {a.platform}/project/lessons-learned/{name}  — {title[:110]}")
     results = []
     for name, cmd in todo:
-        blocked = ("un gate rápido está en rojo" if any(r["exit"] != 0 for r in results)
+        # a suite left for later (deferred) or not started is not a red: it must not block the next one
+        blocked = ("un gate rápido está en rojo" if any(r["exit"] not in (0, None) for r in results)
                    else "hay lecciones recién activadas sin leer" if late else "")
+        hold = hold_for(name) if name.endswith(".test_cmd") else ""
         if name.endswith(".test_cmd") and not a.todo and (blocked or hold):
             row = {"gate": name, "cmd": cmd, "exit": None, "seconds": 0, "tail": [], "skipped": blocked or hold}
             if not blocked:

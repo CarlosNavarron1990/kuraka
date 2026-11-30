@@ -132,6 +132,8 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   const sessions: string[] = Array.isArray(pre.sessions) ? pre.sessions.map(String) : []
   const relaySids = new Set(hist.map(h => String(h.session || '')).filter(Boolean))
   const mainSid = sessions.find(x => !relaySids.has(x)) || ''
+  const lastAt = Date.parse(String(hist[hist.length - 1]?.at || ''))
+  if (relayRunning && Number.isFinite(lastAt)) relaySince = Math.max(relaySince, lastAt)
   const relay: RelayRow[] = await Promise.all(hist.map(async (h, k) => ({ n: Number(h.n) || k + 1,
     minutes: Math.round((Number(h.seconds) || 0) / 60), cost: typeof h.cost_usd === 'number' ? h.cost_usd : null,
     next: String(h.siguiente || ''), motivo: String(h.motivo || ''), ctx: await ctxOf(String(h.session || ''), true) })))
@@ -193,7 +195,9 @@ function mood(s: Snap): [Mood, string] {
   if (s.orphan) return ['warn', `una sesión de Kuraka trabaja sin abrir el ciclo (no corrió el preflight) · ${s.orphan}`]
   if (s.status === 'abriendo') return ['idle', 'abriendo el ciclo · preguntas y escenarios con vos']
   if (s.status !== 'active') return ['ok', 'ciclo cerrado']
-  if (s.pending.length || s.handoffNext === 'usuario') return ['bad', `te necesita · ${s.pending[0] || s.handoffMotivo || 'una decisión'}`]
+  if (s.handoffNext === 'usuario' || (s.pending.length && !s.relayRunning))
+    return ['bad', `te necesita · ${s.pending[0] || s.handoffMotivo || 'una decisión'}`]
+  if (s.pending.length) return ['warn', `relevo · sesión ${s.relay.length + 1} trabajando · hay algo para vos cuando puedas (no lo frena)`]
   if (s.handoffNext === 'listo') return ['ok', 'listo para validar: recorré los escenarios']
   if (s.relayRunning) return ['run', `relevo · sesión ${s.relay.length + 1} trabajando`]
   if (s.gatesGreen === false) return ['bad', 'gates en rojo']
@@ -434,8 +438,8 @@ export const register: Register = (on, options) => {
         )}
 
         {s.pending.length > 0 && (
-          <Box {...boxP} borderColor="error">
-            <Text bold color="error">⏸ TE NECESITA</Text>
+          <Box {...boxP} borderColor={s.relayRunning ? 'warning' : 'error'}>
+            <Text bold color={s.relayRunning ? 'warning' : 'error'}>{s.relayRunning ? '● PARA VOS · EL RELEVO SIGUE' : '⏸ TE NECESITA'}</Text>
             {s.pending.slice(0, 4).map(p => <Text key={p} wrap="wrap">› {p}</Text>)}
             <Text dimColor>respondé en la conversación; la respuesta queda textual en el REQ</Text>
           </Box>

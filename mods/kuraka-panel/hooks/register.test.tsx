@@ -54,14 +54,16 @@ test('el panel muestra el relevo, los gates, la revisión y lo que te necesita',
   const ui = await $.ui.mount(PANE as any)
 
   expect((await ui.find({ type: 'Text', text: /KURAKA · C20B-TRASLADOS/ }))?.text).toContain('C20B')
-  expect((await ui.find({ type: 'Text', text: /te necesita/ }))?.text).toContain('historial de salud')
+  // la pregunta no frena al relevo que sigue trabajando: ámbar, no rojo
+  expect((await ui.find({ type: 'Text', text: /algo para vos/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /historial de salud/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /siguió en otra/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /trabajando/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /suite pendiente/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /diferida/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /LL-011/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /code-reviewer/ }))).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /TE NECESITA/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /PARA VOS · EL RELEVO SIGUE/ }))).toBeTruthy()
   await ui.unmount()
 })
 
@@ -69,7 +71,7 @@ test('la banda sobre el prompt resume el ciclo en una fila', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ plugin: 'kuraka-panel', component: 'AbovePrompt', surface: 'terminal', props: {} } as any)
-  expect((await ui.find({ type: 'Text', text: /te necesita/ }))?.text).toContain('historial')
+  expect((await ui.find({ type: 'Text', text: /algo para vos/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /gates 2\/2/ }))).toBeTruthy()
   await ui.unmount()
 })

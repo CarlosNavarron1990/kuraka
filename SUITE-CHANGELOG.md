@@ -27,6 +27,13 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Relevo en vivo (editorial C20b, 2026-11-30).** `kuraka-gates`: una suite diferida ya no cuenta como roja ni
+  frena la siguiente (la de frontend, 45 s, quedó sin correr «porque un gate rápido está en rojo»), y la retención
+  es por suite: solo espera la que es lenta según sus propios registros. `skills/kuraka-directo.md`: una sesión de
+  relevo no puede editar `.claude/` (Claude Code lo trata como sensible y ninguna regla de permisos lo abre,
+  verificado con `claude -p`); esos cambios van a `## Para aplicar al cerrar` y los aplica la sesión interactiva,
+  en vez de frenar el relevo como «te necesita».
+
 - **`skills/kuraka-directo.md` §0: el preflight es la PRIMERA llamada, antes de leer código o documentos.** Un ciclo
   (editorial C20b, 2026-11-30) leyó código varios minutos antes de abrirse: sin preflight ni declaración el ciclo
   no existe para el guard, el reloj, el gasto ni el panel de Kuraka (mod en desarrollo, que ahora avisa de una

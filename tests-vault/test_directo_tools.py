@@ -346,3 +346,25 @@ def test_continuing_in_the_same_heavy_session_is_refused(tmp_path):
     assert "[continuar]" not in other.stdout
     pre = json.loads((root / "docs/process/checkpoints/PREFLIGHT-REQ-1.json").read_text())
     assert pre["sessions"] == ["sess-heavy-0004", "sess-new-0005"]
+
+
+def test_a_deferred_suite_is_not_a_red_and_does_not_block_the_next_one(tmp_path):
+    """C20b: the slow backend suite was deferred and the 45-second frontend suite skipped as 'a quick gate is red'."""
+    root = tmp_path / "app"
+    root.mkdir()
+    for side in ("backend", "frontend"):
+        (tmp_path / f"{side}.py").write_text(f"open({str(root / (side + '-ran'))!r}, 'w').write('x')\n")
+    (root / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\nstack:\n  backend:\n"
+        f"    test_cmd: \"{PY} {tmp_path / 'backend.py'}\"\n    lint_cmd: \"{PY} -c pass\"\n"
+        f"  frontend:\n    test_cmd: \"{PY} {tmp_path / 'frontend.py'}\"\n"
+        "architecture:\n  paths:\n    docs_process_root: docs/process/\n")
+    d = root / "docs" / "process" / "checkpoints"
+    d.mkdir(parents=True)
+    (d / "GATES-REQ-0.json").write_text(json.dumps({"req": "REQ-0", "ran_at": "2026-01-01T00:00:00+00:00", "green": True,
+        "partial": False, "gates": [{"gate": "backend.test_cmd", "exit": 0, "seconds": 3500},
+                                    {"gate": "frontend.test_cmd", "exit": 0, "seconds": 45}]}))
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--pre-revision")
+    rec = json.loads((d / "GATES-REQ-1.json").read_text())
+    assert r.returncode == 0 and rec["green"] and rec["deferred"] == ["backend.test_cmd"], r.stdout
+    assert not (root / "backend-ran").exists() and (root / "frontend-ran").exists()
