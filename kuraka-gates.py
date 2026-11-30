@@ -159,6 +159,16 @@ def log_path(root: Path, req: str, gate: str) -> Path:
     return d / f"GATES-{req}.{gate}.log"
 
 
+def cut_how(root: Path, req: str) -> str:
+    """How to cut: a relay session marks it and ends; an interactive one hands
+    the rest to kuraka-relevo instead of asking the user for /clear."""
+    if os.environ.get("KURAKA_RELEVO") == "1":
+        return (f"Marcá `python3 \"{HERE}/kuraka-relevo.py\" \"{root}\" --req {req} --marcar continuar "
+                "--motivo \"<qué sigue>\"` y terminá: el relevo abre la sesión siguiente.")
+    return (f"Lanzá el relevo EN SEGUNDO PLANO, que sigue en sesiones nuevas sin que el usuario haga nada: "
+            f"`python3 \"{HERE}/kuraka-relevo.py\" \"{root}\" --req {req}`.")
+
+
 def gates_path(root: Path, req: str) -> Path:
     return root / kc.config_docs_root(root) / "checkpoints" / f"GATES-{req}.json"
 
@@ -279,14 +289,12 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"   ℹ️  la suite tarda ~{int(slow // 60)} min y no hay `workflow.smoke_cmd`: declarà ahí las pruebas "
               "de registro (conteos de permisos, cabeza de migraciones, semillas) para verlas en segundos")
     if cut_pending:
-        print(f"✂  Cortá acá: anotá `## Estado` en el REQ, pedile al usuario que escriba `/clear` y después "
-              f"`/kuraka-directo --continuar {a.req}`; la sesión nueva lanza esta misma corrida.")
+        print(f"✂  Cortá acá: anotá `## Estado` en el REQ; la sesión nueva lanza esta misma corrida. {cut_how(root, a.req)}")
         return 1
     if ctx >= CUT_SESSION_TOKENS:
         print(f"✂  la sesión carga ~{ctx // 1000}K tokens y cada turno los relee. "
               + ("Buen punto de corte: " if green else "Cortá YA, antes de arreglar el rojo (queda en este registro y en su log): ")
-              + f"anotá en el REQ qué sigue (`## Estado`), y continuá en una sesión NUEVA con "
-              f"`/kuraka-directo --continuar {a.req}`.")
+              + f"anotá en el REQ qué sigue (`## Estado`). {cut_how(root, a.req)}")
     return 0 if green else 1
 
 

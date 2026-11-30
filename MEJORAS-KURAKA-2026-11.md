@@ -539,3 +539,10 @@ usuario. La sesión nunca se cortó: se reanudó dos veces en la misma ventana y
 
 Pendiente: cuentas de los escenarios verificadas al acordarlos; lista de hallazgos aplazados que el preflight
 del ciclo siguiente muestre; velocidad de la suite en editorial.
+
+### 9.8 Relevo automático (2026-11-30)
+
+C20 se dividió en partes y cada corte pidió `/clear` + `--continuar` a mano (4 sesiones). `kuraka-relevo.py`
+lanza sesiones `claude -p` nuevas hasta que el ciclo necesita al usuario. La sesión interactiva queda liviana
+(preguntas, decisiones, validación) y espera la notificación. Decisiones del usuario: permisos por lista de
+comandos (no `--dangerously-skip-permissions`) y partes en paralelo cuando no se tocan.

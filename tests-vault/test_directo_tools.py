@@ -86,7 +86,7 @@ def test_gates_say_when_the_session_is_heavy_enough_to_cut(tmp_path):
     env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-heavy-0002", "CLAUDE_CONFIG_DIR": str(home), "HOME": str(tmp_path)}
     r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"],
                        capture_output=True, text=True, env=env)
-    assert r.returncode == 0 and "--continuar REQ-1" in r.stdout
+    assert r.returncode == 0 and "kuraka-relevo.py" in r.stdout
     assert json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())["context_tokens"] == 450001
 
 
@@ -324,7 +324,7 @@ def test_a_heavy_session_does_not_start_a_slow_suite(tmp_path):
     env = _heavy_env(tmp_path, "sess-heavy-0003")
     r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"],
                        capture_output=True, text=True, env=env)
-    assert r.returncode == 1 and "/clear" in r.stdout and "no es un rojo" in r.stdout, r.stdout
+    assert r.returncode == 1 and "kuraka-relevo.py" in r.stdout and "no es un rojo" in r.stdout, r.stdout
     assert not (root / "suite-ran").exists()
     r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1", "--sin-corte"],
                        capture_output=True, text=True, env=env)
@@ -340,7 +340,7 @@ def test_continuing_in_the_same_heavy_session_is_refused(tmp_path):
     assert "[continuar]" not in opened.stdout
     env = _heavy_env(tmp_path, "sess-heavy-0004")                       # the same session, now heavy
     again = subprocess.run(args, capture_output=True, text=True, env=env)
-    assert again.returncode == 1 and "[continuar]" in again.stdout and "/clear" in again.stdout, again.stdout
+    assert again.returncode == 1 and "[continuar]" in again.stdout and "kuraka-relevo.py" in again.stdout, again.stdout
     assert subprocess.run(args + ["--misma-sesion"], capture_output=True, text=True, env=env).stdout.count("❌ [continuar]") == 0
     other = subprocess.run(args, capture_output=True, text=True, env=_heavy_env(tmp_path, "sess-new-0005", tokens=1000))
     assert "[continuar]" not in other.stdout

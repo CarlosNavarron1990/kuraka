@@ -67,9 +67,9 @@ session to the cycle and keeps the measured baseline), read the REQ — its
 `## Estado` section says which step is next — and go on from there. Do not
 re-read the code you already wrote beyond what the next step needs.
 If that preflight fails with `[continuar]`, the command was typed in the SAME
-heavy session: **stop** and ask the user to write `/clear` (or open another
-terminal) and repeat it. Going on "as asked" is what the cut exists to prevent
-— one cycle was resumed twice that way and grew from 692K to 814K per turn.
+heavy session: do not go on here — launch the relay (§Relevo) in the
+background. Going on "as asked" is what the cut exists to prevent — one cycle
+was resumed twice that way and grew from 692K to 814K per turn.
 
 A requirement the user PASTED is saved verbatim to
 `${architecture.paths.docs_process_root}/sources/<REQ>-fuente.md` first, and
@@ -119,9 +119,17 @@ Two things in that document are checked again before the review (§3):
   the ticket, its comments, earlier answers — is a row `decisión → dónde se
   cumple`, the second column empty for now. An answer that exists and is not
   followed is the costliest kind of observation (6 of 19 in one first review).
-- **One concern.** If the requirement is several things, propose the split now
-  and do the first one. A PR over ~3,000 added lines averages two rounds of
+- **One concern.** If the requirement is several things, propose the split now:
+  one cycle per part (`<REQ>a`, `<REQ>b`…), each with its own declaration,
+  where you add `"rutas": [globs it will touch]` and `"migracion": true|false`.
+  The relay runs them in parallel only when the routes do not overlap and none
+  has a migration; otherwise one after another. A PR over ~3,000 added lines averages two rounds of
   requested changes; the two worst of one repo were 10K and 18K.
+
+**Size M or L: hand §2–§4 to the relay** once the user has agreed the document
+and the preflight is done. This session stays light for what needs the user
+(decisions, §5); the building, the gates and the review run in fresh sessions
+that cut themselves (§Relevo). Size S: implement here.
 
 ## 2. Implement
 
@@ -267,6 +275,58 @@ reviewer, over the hunks that changed since — fixes nobody read are the
 unreviewed code of the cycle. `kuraka-close` refuses to close without it
 (`--sin-segunda-revision "motivo"` is the user's waiver, not yours). Two rounds
 maximum, then the open findings go to the user.
+
+## Relevo — the cycle continues by itself
+
+`kuraka-relevo.py` launches headless sessions (`claude -p "/kuraka-directo
+--continuar <REQ> --relevo"`) one after another, each with a clean context,
+until the cycle needs the user. Nobody types `/clear`.
+
+**In the interactive session** — launch it with the Bash tool IN THE
+BACKGROUND and wait for its notification (waiting costs nothing):
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ>            # one cycle
+python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --partes <REQ>a,<REQ>b  # a split requirement
+```
+
+Tell the user it is running and that they can watch `## Estado` in the REQ. Do
+not edit code while it runs. When it ends, read the REQ's `## Estado` and act on
+the result:
+- `listo` → §5 with the user, here.
+- `usuario` → ask the pending questions (they are in the output and in the
+  REQ) in ONE `AskUserQuestion`, write the answers verbatim in the REQ, and
+  launch the relay again.
+- anything else (`sin-relevo`, `atascado`, `tope`) → show the user the log
+  path and the last state; do not finish the work here unless they ask.
+
+With parts run in parallel, each part lives in its own worktree and branch
+(printed at the end); merging them is the user's call.
+
+**In a relay session** (`--relevo` in the arguments, `KURAKA_RELEVO=1`):
+nobody is watching. Run the continuation preflight, read `## Estado`, and do
+the next steps. Write the vault and project paths the prompt gives you
+LITERALLY in every command: unattended permissions refuse any command with a
+shell variable (`$VAR`, `${KURAKA_VAULT}`, `$(…)`), so the `${KURAKA_VAULT}` of
+this document becomes that path. Never ask the user (the tool is denied); a decision that
+belongs to them goes in the REQ under `## Pendiente del usuario` — each
+question with its options and your recommendation — and you end with
+`usuario`. A command the permissions denied is also `usuario`, naming the
+command. Keep `## Estado` current before ending; it is the only thing the next
+session knows. The LAST thing you do is mark what comes next:
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ> --marcar <continuar|usuario|listo> --motivo "<una línea>" [--pendiente "<pregunta>"]...
+```
+
+- `continuar` — the gates printed `✂` or this session is heavy: the next one
+  goes on. Also right before a slow full suite, if this session is already
+  past ~300K.
+- `usuario` — a decision, a denied command, or a blocker you cannot settle.
+- `listo` — the review's fixes are in and the FINAL gates (full, not
+  `--pre-revision`) are green: what is left is §5, which needs the user.
+
+No commit, push or close happens in a relay session.
 
 ## 5. The user validates
 

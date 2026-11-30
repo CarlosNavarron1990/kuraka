@@ -1,0 +1,161 @@
+"""kuraka-relevo: a Directo cycle carried across fresh sessions without /clear."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+VAULT = Path(__file__).resolve().parents[1]
+PY = sys.executable
+
+FAKE = r'''
+import json, os, sys, subprocess
+from pathlib import Path
+args = sys.argv[1:]
+prompt = args[args.index("-p") + 1]
+req = prompt.split("--continuar ")[1].split()[0]
+settings = json.loads(args[args.index("--settings") + 1])
+root = Path.cwd()
+plan = root / "plan.txt"
+steps = plan.read_text().split()
+step, rest = steps[0], steps[1:]
+plan.write_text(" ".join(rest))
+with open(root / "calls.jsonl", "a") as fh:
+    fh.write(json.dumps({"req": req, "relevo": os.environ.get("KURAKA_RELEVO"), "sid": os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                         "deny": settings["permissions"]["deny"], "allow": settings["permissions"]["allow"],
+                         "compose": os.environ.get("COMPOSE_PROJECT_NAME", "")}) + "\n")
+doc = root / "docs/process" / f"{req}.md"
+if step != "igual":
+    doc.write_text(doc.read_text() + f"\npaso {step}\n")
+if step != "nada":
+    mark = "continuar" if step == "igual" else step
+    extra = ["--pendiente", "¿Se oculta a la editorial?"] if step == "usuario" else []
+    subprocess.run([sys.executable, os.environ["KURAKA_VAULT"] + "/kuraka-relevo.py", str(root), "--req", req,
+                    "--marcar", mark, "--motivo", f"hecho {step}", *extra], check=True)
+print(json.dumps({"session_id": f"s-{len(steps)}", "total_cost_usd": 1.5, "num_turns": 3, "result": "ok"}))
+'''
+
+
+def setup(tmp_path: Path, plan: str, reqs=("REQ-1",), decl_extra=None) -> "tuple[Path, dict]":
+    root = tmp_path / "app"
+    (root / "docs/process").mkdir(parents=True)
+    (root / ".claude/directo").mkdir(parents=True)
+    (root / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\narchitecture:\n  paths:\n    docs_process_root: docs/process/\n"
+        "workflow:\n  relevo_permitir: \"Bash(terraform plan:*), Bash(foo bar:*)\"\n")
+    for r in reqs:
+        d = {"mode": "directo", "cycle_id": r, "status": "active", **((decl_extra or {}).get(r, {}))}
+        (root / ".claude/directo" / f"{r}.json").write_text(json.dumps(d))
+        (root / "docs/process" / f"{r}.md").write_text(f"# {r}\n## Estado\nempieza\n")
+    (root / "plan.txt").write_text(plan)
+    fake = tmp_path / "claude-fake"
+    fake.write_text(f"#!{PY}\n{FAKE}")
+    fake.chmod(0o755)
+    env = {**os.environ, "KURAKA_CLAUDE_BIN": str(fake), "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "padre"}
+    return root, env
+
+
+def relevo(root: Path, env: dict, *args: str):
+    return subprocess.run([PY, str(VAULT / "kuraka-relevo.py"), str(root), *args], capture_output=True, text=True, env=env)
+
+
+def calls(root: Path) -> list:
+    return [json.loads(l) for l in (root / "calls.jsonl").read_text().splitlines()]
+
+
+def test_the_relay_opens_fresh_sessions_until_the_work_is_ready_for_the_user(tmp_path):
+    root, env = setup(tmp_path, "continuar continuar listo")
+    r = relevo(root, env, "--req", "REQ-1")
+    assert r.returncode == 0 and "REQ-1: listo" in r.stdout, r.stdout + r.stderr
+    c = calls(root)
+    assert len(c) == 3 and all(x["relevo"] == "1" and x["sid"] is None for x in c)   # never the parent's session
+    assert "AskUserQuestion" in c[0]["deny"] and "Bash(git push:*)" in c[0]["deny"]
+    assert "Bash(terraform plan:*)" in c[0]["allow"] and "Bash(foo bar:*)" in c[0]["allow"]
+    hist = [json.loads(l) for l in (root / ".claude/directo/REQ-1.relevo.jsonl").read_text().splitlines()]
+    assert [h["siguiente"] for h in hist] == ["continuar", "continuar", "listo"]
+    assert not (root / ".claude/directo/REQ-1.relevo.lock").exists()
+
+
+def test_the_relay_stops_with_the_questions_when_the_user_must_decide(tmp_path):
+    root, env = setup(tmp_path, "continuar usuario listo")
+    r = relevo(root, env, "--req", "REQ-1")
+    assert r.returncode == 3 and "¿Se oculta a la editorial?" in r.stdout, r.stdout
+    assert len(calls(root)) == 2
+
+
+def test_the_relay_stops_on_a_session_that_says_nothing_or_loops(tmp_path):
+    root, env = setup(tmp_path, "nada")
+    r = relevo(root, env, "--req", "REQ-1")
+    assert r.returncode == 1 and "sin-relevo" in r.stdout
+    root2, env2 = setup(tmp_path / "b", "continuar igual igual igual")
+    r = relevo(root2, env2, "--req", "REQ-1")
+    assert r.returncode == 1 and "atascado" in r.stdout and len(calls(root2)) == 2, r.stdout
+
+
+def test_the_relay_respects_its_ceiling_and_a_closed_declaration(tmp_path):
+    root, env = setup(tmp_path, "continuar continuar continuar")
+    assert "tope" in relevo(root, env, "--req", "REQ-1", "--max-sesiones", "2").stdout
+    (root / ".claude/directo/REQ-1.json").write_text(json.dumps({"status": "closed"}))
+    r = relevo(root, env, "--req", "REQ-1")
+    assert r.returncode == 0 and "cerrado" in r.stdout and len(calls(root)) == 2
+
+
+def test_parts_that_share_routes_or_a_migration_run_one_after_another(tmp_path):
+    root, env = setup(tmp_path, "listo usuario", reqs=("REQ-1a", "REQ-1b", "REQ-1c"), decl_extra={
+        "REQ-1a": {"rutas": ["backend/api/enrollment/**"], "migracion": True},
+        "REQ-1b": {"rutas": ["frontend/src/features/enrollment/**"]},
+        "REQ-1c": {"rutas": ["frontend/src/features/x/**"]}})
+    r = relevo(root, env, "--partes", "REQ-1a,REQ-1b,REQ-1c")
+    assert "secuencial" in r.stdout and "migración" in r.stdout, r.stdout
+    assert [c["req"] for c in calls(root)] == ["REQ-1a", "REQ-1b"]          # c waits: b needs the user
+    assert r.returncode == 3
+
+
+def test_independent_parts_run_in_parallel_each_in_its_own_worktree(tmp_path):
+    root, env = setup(tmp_path, "listo", reqs=("REQ-1a", "REQ-1b"), decl_extra={
+        "REQ-1a": {"rutas": ["backend/api/enrollment/**"]},
+        "REQ-1b": {"rutas": ["frontend/src/features/enrollment/**"]}})
+    (root / "compose.yaml").write_text("name: ecv\nservices: {}\n")
+    (root / ".gitignore").write_text(".claude/\ndocs/process/\ncalls.jsonl\n")
+    g = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+    for cmd in (["init", "-q", "-b", "c20"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run(g + cmd, cwd=root, check=True)
+    r = relevo(root, env, "--partes", "REQ-1a,REQ-1b")
+    assert "paralelo" in r.stdout, r.stdout
+    for part in ("REQ-1a", "REQ-1b"):
+        wt = tmp_path / f"app--{part}"
+        assert wt.is_dir() and (wt / ".claude/directo" / f"{part}.json").is_file(), r.stdout
+        c = calls(wt)
+        assert [x["req"] for x in c] == [part] and c[0]["compose"] == "ecv"
+        branch = subprocess.run(["git", "branch", "--show-current"], cwd=wt, capture_output=True, text=True).stdout
+        assert branch.strip() == f"c20--{part}"
+    assert r.returncode == 0 and r.stdout.count("copia de trabajo") == 2
+
+
+def test_overlapping_routes_are_detected():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("relevo_t", VAULT / "kuraka-relevo.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.overlap(["backend/api/**"], ["backend/api/enrollment/x.py"])
+    assert not m.overlap(["backend/api/enrollment/**"], ["backend/api/students/**"])
+    assert m.overlap(["**/*.py"], ["frontend/**"])                       # a pattern with no prefix touches everything
+
+
+def test_a_relay_session_is_told_to_mark_the_cut_and_an_interactive_one_to_launch_the_relay(tmp_path):
+    root = tmp_path / "p"
+    root.mkdir()
+    (root / "kuraka.config.yaml").write_text("project:\n  name: p\n")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gates_t", VAULT / "kuraka-gates.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    os.environ.pop("KURAKA_RELEVO", None)
+    assert "kuraka-relevo.py" in m.cut_how(root, "REQ-1") and "--marcar" not in m.cut_how(root, "REQ-1")
+    os.environ["KURAKA_RELEVO"] = "1"
+    try:
+        assert "--marcar continuar" in m.cut_how(root, "REQ-1")
+    finally:
+        os.environ.pop("KURAKA_RELEVO")

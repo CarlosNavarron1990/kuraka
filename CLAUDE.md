@@ -169,6 +169,13 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   for after the review's fixes: one full run per cycle. `workflow.smoke_cmd` = the project's fast test
 #   gate, run before the suites. A session over 300K does not start a slow suite (`--sin-corte`), and
 #   `kuraka-preflight --req` without --tests fails with `[continuar]` in the same heavy session (`--misma-sesion`).
+# Relay: carry a Directo cycle across FRESH headless sessions (`claude -p "/kuraka-directo --continuar REQ --relevo"`)
+# until it needs the user — nobody types /clear. Each session ends with `--marcar continuar|usuario|listo|cerrado`.
+# Unattended permissions: edits accepted, Bash limited to the cycle's commands (+ workflow.relevo_permitir),
+# push/commit/reset/AskUserQuestion denied; commands with shell variables are refused, so relay sessions write
+# literal paths. Parts run in parallel (one git worktree + branch each) only with declared, disjoint `rutas`,
+# no migration and committed code; otherwise in sequence. Exit 0 listo · 3 waits for the user · 1 stopped.
+python3 kuraka-relevo.py <root> --req REQ | --partes REQ-a,REQ-b [--max-sesiones 8] [--modelo M]
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

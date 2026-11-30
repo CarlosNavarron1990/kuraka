@@ -336,8 +336,8 @@ def check_continuation(root: Path, req: str, rep: Report, allow: bool) -> None:
         rep.add("continuar", WARN, msg + " — aceptado con --misma-sesion")
     else:
         rep.add("continuar", FAIL, msg,
-                "detenete y pedile al usuario que escriba `/clear` (o abra otra terminal) y repita el comando; "
-                "--misma-sesion solo si el usuario lo pide con esas palabras")
+                f"no sigas acá: lanzá el relevo en segundo plano (`kuraka-relevo.py <root> --req {req}`), que "
+                "continúa en sesiones nuevas solo; --misma-sesion solo si el usuario lo pide con esas palabras")
 
 
 def check_doctor(vault: Path, root: Path, rep: Report) -> None:

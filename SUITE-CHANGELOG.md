@@ -27,6 +27,18 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Relevo: el ciclo Directo sigue solo en sesiones nuevas (`kuraka-relevo.py`, `kuraka relevo`).** C20 necesitó
+  cuatro sesiones con `/clear` y `--continuar` a mano. Ahora la sesión interactiva hace §0–§1 con el usuario y lanza
+  el relevo en segundo plano; el relevo abre sesiones `claude -p` con contexto limpio, cada una marca qué sigue
+  (`continuar` / `usuario` / `listo` / `cerrado`) y el relevo se detiene cuando el ciclo necesita al usuario
+  (preguntas en el REQ, §5). Requerimientos divididos: `--partes`, en paralelo con un worktree por parte solo si
+  declaran `rutas` sin solaparse, sin migración y con el código commiteado; si no, en secuencia. El `✂` de
+  `kuraka-gates` y el `[continuar]` del preflight ahora mandan lanzar el relevo, no pedir `/clear`.
+  Verificado con `claude -p` real: permisos (edición sí, `git commit`/`push` no), id de sesión propio, y que la
+  sesión espera tareas en segundo plano y subagentes antes de salir. Hallazgo: los permisos sin supervisión
+  rechazan comandos con variables de shell, así que las sesiones de relevo escriben rutas literales.
+  Sin verificar: un ciclo real completo; worktrees paralelos con docker compose compartido.
+
 - **Cierre de C19b (editorial, 2026-11-29): 8 h 07, ~4 h 15 en seis suites completas, sesión de 814K.**
   - `kuraka-gates --pre-revision`: la corrida previa a la revisión NO arranca una suite lenta (más de 5 min en
     los registros del propio proyecto); corre una sola vez, después de los arreglos. C19b la corrió antes (49 min)

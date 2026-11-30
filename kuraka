@@ -16,6 +16,7 @@
 #   kuraka dashboard [dir]   aggregate telemetry dashboard
 #   kuraka validate [dir]    validate mounted frontmatter
 #   kuraka doctor            check the setup (vault, PATH, RTK)
+#   kuraka relevo --req REQ  carry a Directo cycle across fresh headless sessions
 #   kuraka help              this help
 
 set -euo pipefail
@@ -69,6 +70,8 @@ usage() {
                            chequear el entorno ANTES de la fase 1 (gates, .env, deps, docker, migraciones, línea base)
   kuraka close [dir] --req REQ | --list | --req REQ --abandonar --motivo "…"
                            cerrar el ciclo (veredicto + aceptación + telemetría + backup) o abandonarlo
+  kuraka relevo --req REQ | --partes REQ-a,REQ-b
+                           seguir un ciclo Directo en sesiones nuevas, sin /clear, hasta que te necesite
   kuraka backup  [dir]     respaldar el estado Kuraka (layer+state+cycles+overrides) al store central
   kuraka restore [dir]     restaurar la historia del proyecto (incl. overrides de agentes) desde el store
   kuraka inspect [dir]     detectar el stack
@@ -142,6 +145,10 @@ case "$sub" in
   restore)
     root="$(find_project_root "${1:-$PWD}")" || root="${1:-$PWD}"
     "$PY" "$VAULT/kuraka-restore.py" "$root"
+    ;;
+  relevo)
+    root="$(find_project_root)" || { echo "❌ no hay proyecto con .claude/ desde $PWD" >&2; exit 1; }
+    "$PY" "$VAULT/kuraka-relevo.py" "$root" "$@"
     ;;
   inspect)    "$PY" "$VAULT/kuraka-inspect.py" "${1:-$PWD}" ;;
   discover)   "$PY" "$VAULT/kuraka-discover.py" "$@" ;;

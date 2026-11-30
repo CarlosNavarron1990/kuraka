@@ -11,6 +11,7 @@ behaviour matches. Resolve the vault from $KURAKA_VAULT or this file's own dir.
   kuraka init  [dir]                       one-shot install (inspect+config+skeleton+mount+register)
   kuraka update                            update the framework in the project above CWD
   kuraka preflight [dir] --req REQ [--tests]  environment check before Phase 1 (opens the cycle)
+  kuraka relevo --req REQ                   carry a Directo cycle across fresh headless sessions
   kuraka close [dir] --req REQ | --list    close the cycle (verdict+acceptance+telemetry+backup) / --abandonar
   kuraka backup  [dir]                     snapshot this project's Kuraka state to the central store
   kuraka restore [dir]                     restore this project's Kuraka history from the store
@@ -176,6 +177,12 @@ def main(argv: list[str]) -> int:
     if sub == "restore":
         root = find_project_root(Path(rest[0])) if rest else find_project_root()
         return py("kuraka-restore.py", str(root or (rest[0] if rest else os.getcwd())))
+    if sub == "relevo":
+        root = find_project_root()
+        if not root:
+            err(f"❌ no hay proyecto con .claude/ desde {os.getcwd()}")
+            return 1
+        return py("kuraka-relevo.py", str(root), *rest)
     if sub == "inspect":
         return py("kuraka-inspect.py", *(rest or [os.getcwd()]))
     if sub == "discover":
