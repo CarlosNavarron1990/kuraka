@@ -523,3 +523,19 @@ la aplicación completa (746 ms cada vez, ~17 min); el hash de contraseñas pesa
 ~25 s; corre en serie con 14 núcleos. Es trabajo del proyecto, no del vault.
 La sugerencia de lecciones de otros proyectos se ejecutó y no aportó (tres
 lecciones genéricas de proceso).
+
+### 9.7 Cierre de C19b y ajustes (2026-11-29)
+
+Cerró en 8 h 07 (C19a: 3 h 55), 18,2 M ponderados (14,1 sesión + 4,0 revisores), confianza MEDIUM, aceptación
+delegada, 0 ajustes. ~4 h 15 fueron seis suites completas de backend; ~2 h 20, espera del usuario. La revisión
+encontró un HIGH de migración y 8 IMPORTANT, todos corregidos; un HIGH de seguridad quedó fuera por decisión del
+usuario. La sesión nunca se cortó: se reanudó dos veces en la misma ventana y llegó a 814K.
+
+| Problema | Ajuste |
+|---|---|
+| Suite completa antes y después de la revisión (49 + 58 min) | `kuraka-gates --pre-revision` deja la suite lenta para después de los arreglos |
+| Dos corridas por tres pruebas de registro (segunda vez) | `workflow.smoke_cmd`, gate rápido antes de las suites |
+| `--continuar` en la misma sesión | el preflight falla con `[continuar]`; una sesión pesada no arranca una suite lenta |
+
+Pendiente: cuentas de los escenarios verificadas al acordarlos; lista de hallazgos aplazados que el preflight
+del ciclo siguiente muestre; velocidad de la suite en editorial.

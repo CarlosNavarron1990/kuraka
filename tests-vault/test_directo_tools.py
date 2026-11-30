@@ -261,3 +261,88 @@ def test_the_baseline_is_taken_from_a_green_gates_run_over_the_same_code(tmp_pat
     (root / "backend" / "nuevo.py").write_text("x = 1\n")                             # the code moved: measure again
     run("kuraka-preflight.py", str(root), "--req", "REQ-2", "--mode", "directo", "--size", "S", "--tests")
     assert len((root / "runs").read_text()) == runs + 1
+
+
+# --- gates: fast test gate, one slow suite per cycle, the cut that cannot be skipped ----
+
+def _slow_history(root: Path, seconds: float = 2900.0) -> None:
+    d = root / "docs" / "process" / "checkpoints"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "GATES-REQ-0.json").write_text(json.dumps({
+        "req": "REQ-0", "ran_at": "2026-01-01T00:00:00+00:00", "green": True, "partial": False,
+        "gates": [{"gate": "backend.test_cmd", "exit": 0, "seconds": seconds}]}))
+
+
+def _heavy_env(tmp_path: Path, sid: str, tokens: int = 450000) -> dict:
+    import os
+    home = tmp_path / "claude-home"
+    (home / "projects" / "-p").mkdir(parents=True, exist_ok=True)
+    (home / "projects" / "-p" / f"{sid}.jsonl").write_text(json.dumps(
+        {"type": "assistant", "message": {"id": "m1", "usage": {
+            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": tokens,
+            "output_tokens": 1}}}) + "\n")
+    return {**os.environ, "CLAUDE_CODE_SESSION_ID": sid, "CLAUDE_CONFIG_DIR": str(home), "HOME": str(tmp_path)}
+
+
+def test_the_fast_test_gate_runs_before_the_suite_and_a_red_one_stops_it(tmp_path):
+    red = tmp_path / "red.py"
+    red.write_text("import sys\nprint('FAILED tests/test_registry.py::test_count')\nsys.exit(1)\n")
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"",
+                   extra=f"workflow:\n  smoke_cmd: \"{PY} {red}\"\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert [g["gate"] for g in rec["gates"]] == ["backend.lint_cmd", "workflow.smoke_cmd", "backend.test_cmd"]
+    assert r.returncode == 1 and "test_registry.py::test_count" in r.stdout and not (root / "suite-ran").exists()
+
+
+def test_a_slow_suite_is_left_for_after_the_review_and_runs_in_the_final_gates(tmp_path):
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"")
+    _slow_history(root)
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--pre-revision")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert r.returncode == 0 and "lanzar la revisión" in r.stdout, r.stdout
+    assert rec["green"] and rec["partial"] and rec["stage"] == "pre-revision"
+    assert rec["deferred"] == ["backend.test_cmd"] and not (root / "suite-ran").exists()
+    (root / ".claude" / "directo").mkdir(parents=True)
+    (root / ".claude" / "directo" / "REQ-1.json").write_text('{"mode": "directo", "cycle_id": "REQ-1", "status": "closed"}')
+    close = run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup")
+    assert "PREVIO a la revisión" in close.stdout + close.stderr
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-1").returncode == 0 and (root / "suite-ran").exists()
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert rec["green"] and not rec["partial"] and "deferred" not in rec
+
+
+def test_a_fast_suite_still_runs_before_the_review(tmp_path):
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"")
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-1", "--pre-revision").returncode == 0
+    assert (root / "suite-ran").exists()
+
+
+def test_a_heavy_session_does_not_start_a_slow_suite(tmp_path):
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"")
+    _slow_history(root)
+    env = _heavy_env(tmp_path, "sess-heavy-0003")
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 1 and "/clear" in r.stdout and "no es un rojo" in r.stdout, r.stdout
+    assert not (root / "suite-ran").exists()
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1", "--sin-corte"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and (root / "suite-ran").exists()
+
+
+def test_continuing_in_the_same_heavy_session_is_refused(tmp_path):
+    root = project(tmp_path)
+    git(root, "init", "-q"), git(root, "add", "-A"), git(root, "commit", "-qm", "base")
+    env = _heavy_env(tmp_path, "sess-heavy-0004", tokens=1000)
+    args = [PY, str(VAULT / "kuraka-preflight.py"), str(root), "--vault", str(tmp_path / "v"), "--req", "REQ-1"]
+    opened = subprocess.run(args + ["--mode", "directo", "--size", "S"], capture_output=True, text=True, env=env)
+    assert "[continuar]" not in opened.stdout
+    env = _heavy_env(tmp_path, "sess-heavy-0004")                       # the same session, now heavy
+    again = subprocess.run(args, capture_output=True, text=True, env=env)
+    assert again.returncode == 1 and "[continuar]" in again.stdout and "/clear" in again.stdout, again.stdout
+    assert subprocess.run(args + ["--misma-sesion"], capture_output=True, text=True, env=env).stdout.count("❌ [continuar]") == 0
+    other = subprocess.run(args, capture_output=True, text=True, env=_heavy_env(tmp_path, "sess-new-0005", tokens=1000))
+    assert "[continuar]" not in other.stdout
+    pre = json.loads((root / "docs/process/checkpoints/PREFLIGHT-REQ-1.json").read_text())
+    assert pre["sessions"] == ["sess-heavy-0004", "sess-new-0005"]

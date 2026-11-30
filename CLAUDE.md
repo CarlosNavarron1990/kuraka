@@ -165,6 +165,10 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   under $TMPDIR/kuraka-gates/ and the failing tests are printed. The record carries `code`, a hash of
 #   the code's CONTENT: `kuraka-preflight --tests` takes a green full run over the same code as the
 #   baseline instead of measuring it again (`--sin-reusar` forces the run).
+#   `--pre-revision` (the run before the review) leaves a SLOW suite (>5 min in the project's own records)
+#   for after the review's fixes: one full run per cycle. `workflow.smoke_cmd` = the project's fast test
+#   gate, run before the suites. A session over 300K does not start a slow suite (`--sin-corte`), and
+#   `kuraka-preflight --req` without --tests fails with `[continuar]` in the same heavy session (`--misma-sesion`).
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

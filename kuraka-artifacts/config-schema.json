@@ -275,6 +275,10 @@
           "description": "Optional. The project's own mechanical checker, run on the cycle's diff by kuraka-gates before the code review.",
           "type": "string"
         },
+        "smoke_cmd": {
+          "description": "Optional. The project's fast test gate (seconds): the registry tests a change to shared data breaks far from where it was made. kuraka-gates runs it before the suites.",
+          "type": "string"
+        },
         "gate_timeout": {
           "description": "Optional. Seconds one gate command may take (kuraka-preflight baseline and kuraka-gates). Defaults: 900 baseline, 1800 gates.",
           "type": "integer",

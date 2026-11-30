@@ -27,6 +27,19 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Cierre de C19b (editorial, 2026-11-29): 8 h 07, ~4 h 15 en seis suites completas, sesión de 814K.**
+  - `kuraka-gates --pre-revision`: la corrida previa a la revisión NO arranca una suite lenta (más de 5 min en
+    los registros del propio proyecto); corre una sola vez, después de los arreglos. C19b la corrió antes (49 min)
+    y después (58 min). `kuraka-close` avisa si el último registro es el previo a la revisión.
+  - `workflow.smoke_cmd`: gate rápido de pruebas de registro, entre lint/tipos y las suites; un rojo las detiene.
+    Sin él y con suite de más de 10 min, el script lo sugiere. (Dos corridas de 48 min fueron tres pruebas de registro.)
+  - Corte que no se puede saltar: una sesión de más de 300K no arranca una suite lenta (`⏸ … ✂`, sale 1;
+    `--sin-corte`), y `kuraka-preflight --req` sin `--tests` FALLA con `[continuar]` si es la misma sesión pesada
+    (`--misma-sesion` es decisión del usuario). El skill manda detenerse y pedir `/clear`: C19b se reanudó dos
+    veces en la sesión que debía cortarse.
+  - `skills/kuraka-directo.md`: §3 usa `--pre-revision`; §4 espera todos los reportes, arregla y lanza los gates
+    completos en segundo plano mientras el usuario valida.
+
 - **Lo que costó el tercer ciclo Directo (editorial C19b, 2026-11-29).** 5 h 29 hasta los gates, ~3 h 15 en
   cinco suites completas de backend de 36–49 minutos.
   - `kuraka-gates`: antes de las suites nombra las lecciones que el DIFF activó y el ciclo no había recibido

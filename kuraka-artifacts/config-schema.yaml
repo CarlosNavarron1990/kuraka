@@ -294,6 +294,12 @@ workflow:
   # reports is fixed by the developer, not discovered by a reviewer agent.
   # pre_review_cmd: "scripts/check-normativas.sh --diff"
 
+  # Optional. The project's FAST test gate: the handful of registry tests a change
+  # to shared data breaks far from where it was made (permission counts, the
+  # migration head, seeds). kuraka-gates runs it before the suites and a red one
+  # stops them — two 48-minute runs of one cycle were three such tests.
+  # smoke_cmd: "pytest -q -m registry"
+
   # Optional. Seconds ONE gate command may take (kuraka-preflight's baseline and
   # kuraka-gates). Set it when the full suite takes longer than 15 minutes —
   # a baseline cut by the default gives no verdict and has to be run again.

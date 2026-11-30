@@ -326,6 +326,9 @@ def main() -> int:
         if not (isinstance(gates, list) and gates):
             warns.append("Directo: no hay registro de gates (`kuraka-gates.py --req <REQ>` antes de la revisión) "
                          "— un bloqueante de revisión que es un test roto es un gate que no se corrió")
+        elif measured and (measured.get("deferred") or measured.get("stage") == "pre-revision"):
+            warns.append("Directo: el último registro de gates es el PREVIO a la revisión — falta la corrida "
+                         "completa después de los arreglos (`kuraka-gates.py --req <REQ>`)")
         elif any(isinstance(g, dict) and g.get("exit") not in (0, "0") for g in gates):
             warns.append("Directo: el último registro de gates tiene alguno en ROJO")
         elif measured:

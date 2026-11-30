@@ -66,6 +66,10 @@ run `kuraka-preflight.py <project-root> --req <REQ>` (no `--tests`: it adds this
 session to the cycle and keeps the measured baseline), read the REQ — its
 `## Estado` section says which step is next — and go on from there. Do not
 re-read the code you already wrote beyond what the next step needs.
+If that preflight fails with `[continuar]`, the command was typed in the SAME
+heavy session: **stop** and ask the user to write `/clear` (or open another
+terminal) and repeat it. Going on "as asked" is what the cut exists to prevent
+— one cycle was resumed twice that way and grew from 692K to 814K per turn.
 
 A requirement the user PASTED is saved verbatim to
 `${architecture.paths.docs_process_root}/sources/<REQ>-fuente.md` first, and
@@ -148,8 +152,8 @@ made of 70 heredocs is 70 tool results nobody can skim.
 
 **While building, run only the tests of what you touched** (the project's
 focused runner: one file, one directory, `-k`). The full suites are the gates'
-job and run **twice** in a cycle — before §4 and after the review's fixes —
-never by hand in between. If the preflight's baseline took more than ~10
+job, never run by hand: a fast suite runs before §4 and after the review's
+fixes; a slow one (over 5 minutes) runs **once**, after the fixes. If the preflight's baseline took more than ~10
 minutes, say so to the user now: each extra full run is that wait again (one
 cycle spent 2 h 40 of 3 h 55 waiting on five runs of a 32-minute suite).
 
@@ -197,17 +201,23 @@ python3 "${KURAKA_VAULT}/kuraka-testlock.py" verify <project-root> --all
 Then ONE self-review pass of the complete diff against every point of the REQ
 and every scenario; fix what you find and re-run the affected gates.
 
-**Every gate is green before §4**, the full suites included — not only the
-tests of what you wrote: a change to shared data (permissions, catalogues,
-seeds) breaks tests elsewhere. A script runs them and records what it measured:
+**The gates are green before §4.** A script runs them and records what it
+measured:
 
 ```bash
-python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ>
+python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ> --pre-revision
 ```
 
-It runs every `test_cmd` / `lint_cmd` / `typecheck_cmd` of the config plus
-`workflow.pre_review_cmd`, and writes `checkpoints/GATES-<REQ>.json`. Exit 0 is
-the only way into §4. It runs the cheap gates first and does not start the test
+It runs every `lint_cmd` / `typecheck_cmd` of the config, `workflow.pre_review_cmd`,
+`workflow.smoke_cmd` (the project's fast test gate: the registries a change to
+shared data breaks far from where it was made — permission counts, migration
+heads, seeds) and the `test_cmd` suites, and writes `checkpoints/GATES-<REQ>.json`.
+Exit 0 is the only way into §4. When the project's suite is slow (over 5
+minutes in its own records) this run does NOT start it: the review reads a tree
+that passed the fast gates and the tests of what you touched — say so to the
+reviewers — and the full suite runs ONCE, after their fixes (§4). A 50-minute
+suite before the review and again after it is 50 minutes spent on a tree the
+review was about to change. It runs the cheap gates first and does not start the test
 suites while one of them is red — or while a lesson your diff activated is
 unread (`📌`: read it, apply it, run the script again). On a red suite it prints
 the failing tests and the path of the whole output: read THAT file; never
@@ -237,9 +247,20 @@ round after round a PR whose late blockers were all races.
 
 Persist each report verbatim as
 `${architecture.paths.docs_process_root}/reviews/<REQ>-<agent>.md` (reviewers
-have no Write tool; a second pass is `<REQ>-<agent>-r2.md`). Fix every BLOCKER
-/ IMPORTANT / CRITICAL / HIGH yourself, re-run the gates, and re-run the
-reviewer's reproduction for a CRITICAL/HIGH.
+have no Write tool; a second pass is `<REQ>-<agent>-r2.md`). Wait for ALL the
+reports before editing. Fix every BLOCKER / IMPORTANT / CRITICAL / HIGH
+yourself, run the tests of what you changed, re-run the reviewer's reproduction
+for a CRITICAL/HIGH, and then run the FULL gates — the cycle's final
+measurement, the one `kuraka-close` reads:
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-gates.py" <project-root> --req <REQ>
+```
+
+Launch it in the background when the suite is slow and, while it runs, hand the
+user the scenarios of §5 so they validate in parallel. If it answers `⏸ … ✂`
+instead of running the suite, the session is too heavy to wait an hour in:
+write `## Estado`, stop, and let the new session launch it.
 
 **A first pass with a BLOCKER or CRITICAL gets a second pass** by the same
 reviewer, over the hunks that changed since — fixes nobody read are the

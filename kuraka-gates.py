@@ -23,8 +23,18 @@ gave was computed before a line of code existed. Each gate's whole output is
 kept in a log and the failing tests are printed, so a red never costs a second
 full run just to learn which test it was.
 
+`workflow.smoke_cmd` is the project's fast test gate (the registries a change
+breaks far from where it was made: permission counts, migration heads, seeds).
+It runs after lint/typecheck and before the suites, and a red one stops them.
+
+`--pre-revision` is the run BEFORE the independent review. When the full suite
+is slow (over 5 minutes in this project's own records) it is NOT started here:
+it runs once, after the review's fixes — C19b ran a 50-minute suite before the
+review and again after it. A heavy session does not start a slow suite either:
+the new session launches it (`--sin-corte` overrides).
+
 Usage:
-    kuraka-gates.py <root> --req REQ [--timeout N] [--solo test_cmd,lint_cmd] [--todo]
+    kuraka-gates.py <root> --req REQ [--pre-revision] [--timeout N] [--solo test_cmd,lint_cmd] [--todo]
 
 Exit 0 = every gate green · 1 = at least one red · 2 = nothing to run.
 """
@@ -49,6 +59,17 @@ import kuraka_common as kc  # noqa: E402
 
 
 CUT_SESSION_TOKENS = 300_000  # above this, the review + validation turns cost more than a reload
+SLOW_SUITE_SECONDS = 300      # a suite slower than this runs once per cycle and never in a heavy session
+
+
+def slowest_suite(pre, root: Path) -> float:
+    """Seconds of the slowest finished test suite this project has recorded."""
+    slow = 0.0
+    for _, d in pre.past_gates(root):
+        for g in d.get("gates") or []:
+            if isinstance(g, dict) and str(g.get("gate", "")).endswith(".test_cmd") and g.get("exit") not in (None, 124):
+                slow = max(slow, float(g.get("seconds") or 0))
+    return slow
 
 
 def _preflight():
@@ -150,8 +171,13 @@ def main(argv: "list[str] | None" = None) -> int:
                     help="segundos por gate (por defecto workflow.gate_timeout del config, o 1800)")
     ap.add_argument("--todo", action="store_true",
                     help="correr los tests aunque lint/typecheck estén en rojo o haya lecciones sin leer")
+    ap.add_argument("--pre-revision", action="store_true",
+                    help="corrida previa a la revisión: una suite lenta se deja para después de los arreglos")
+    ap.add_argument("--sin-corte", action="store_true",
+                    help="correr una suite lenta aunque la sesión esté pesada")
     ap.add_argument("--platform", default=".claude")
-    ap.add_argument("--solo", default="", help="lista separada por comas: test_cmd,lint_cmd,typecheck_cmd,pre_review_cmd")
+    ap.add_argument("--solo", default="",
+                    help="lista separada por comas: test_cmd,lint_cmd,typecheck_cmd,pre_review_cmd,smoke_cmd")
     a = ap.parse_args(argv)
     root = Path(a.root).expanduser().resolve()
     cfg_p = root / "kuraka.config.yaml"
@@ -166,12 +192,26 @@ def main(argv: "list[str] | None" = None) -> int:
     extra = cfg.get("workflow.pre_review_cmd")
     if extra and not pre.is_placeholder(extra) and (not only or "pre_review_cmd" in only):
         todo.append(("workflow.pre_review_cmd", extra))
+    smoke = cfg.get("workflow.smoke_cmd")
+    if smoke and not pre.is_placeholder(smoke) and (not only or "smoke_cmd" in only):
+        todo.append(("workflow.smoke_cmd", smoke))
     if not todo:
         print("⚠️  ningún gate que correr (revisá stack.*.test_cmd / lint_cmd / typecheck_cmd)")
         return 2
 
     timeout = a.timeout or pre.gate_timeout(cfg, pre.observed_timeout(root, 1800))
-    todo.sort(key=lambda g: g[0].endswith(".test_cmd"))  # stable: cheap gates first
+    # stable: cheap gates first, then the fast test gate, the suites last
+    todo.sort(key=lambda g: 2 if g[0].endswith(".test_cmd") else 1 if g[0] == "workflow.smoke_cmd" else 0)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
+    slow = slowest_suite(pre, root)
+    has_suite = any(n.endswith(".test_cmd") for n, _ in todo)
+    hold = ""
+    if has_suite and slow > SLOW_SUITE_SECONDS and not a.todo:
+        if a.pre_revision:
+            hold = (f"la suite tarda ~{int(slow // 60)} min: corre UNA vez, después de los arreglos de la revisión")
+        elif ctx >= CUT_SESSION_TOKENS and not a.sin_corte:
+            hold = (f"la sesión carga ~{ctx // 1000}K y la suite tarda ~{int(slow // 60)} min: la lanza la sesión nueva")
     try:
         late = late_lessons(pre, root, a.req, a.platform)
     except Exception:
@@ -185,10 +225,12 @@ def main(argv: "list[str] | None" = None) -> int:
     for name, cmd in todo:
         blocked = ("un gate rápido está en rojo" if any(r["exit"] != 0 for r in results)
                    else "hay lecciones recién activadas sin leer" if late else "")
-        if name.endswith(".test_cmd") and not a.todo and blocked:
-            results.append({"gate": name, "cmd": cmd, "exit": None, "seconds": 0, "tail": [],
-                            "skipped": blocked})
-            print(f"   – {name}  NO corrido: {blocked}  ({cmd})")
+        if name.endswith(".test_cmd") and not a.todo and (blocked or hold):
+            row = {"gate": name, "cmd": cmd, "exit": None, "seconds": 0, "tail": [], "skipped": blocked or hold}
+            if not blocked:
+                row["deferred"] = True
+            results.append(row)
+            print(f"   – {name}  NO corrido: {blocked or hold}  ({cmd})")
             continue
         t0 = time.time()
         rc, out = pre.sh(cmd, root, timeout=timeout)
@@ -211,20 +253,35 @@ def main(argv: "list[str] | None" = None) -> int:
             if lp:
                 print(f"       salida completa: {lp}  (leela ahí; no repitas la suite para saber qué falló)")
         results.append(res)
-    green = all(r["exit"] == 0 for r in results) and not (late and not a.todo)
+    deferred = [r["gate"] for r in results if r.get("deferred")]
+    green = all(r["exit"] == 0 for r in results if not r.get("deferred")) and not (late and not a.todo)
     record = {"req": a.req, "ran_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "green": green, "partial": bool(only), "tree": tree_fingerprint(pre, root),
+              "green": green, "partial": bool(only) or bool(deferred), "tree": tree_fingerprint(pre, root),
               "code": pre.code_fingerprint(root), "gates": results}
+    if a.pre_revision:
+        record["stage"] = "pre-revision"
+    if deferred:
+        record["deferred"] = deferred
     if late:
         record["lecciones_tardias"] = [n for n, _ in late]
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
-    ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
     if ctx:
         record["context_tokens"] = ctx
     out_p = gates_path(root, a.req)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(("✅ gates en verde" if green else "❌ hay gates en ROJO") + f" · {out_p.relative_to(root).as_posix()}")
+    cut_pending = bool(deferred) and not a.pre_revision
+    head = "❌ hay gates en ROJO" if not green else "✅ gates en verde"
+    if green and deferred:
+        head = ("✅ gates rápidos en verde — podés lanzar la revisión; la suite completa corre después de sus arreglos"
+                if a.pre_revision else "⏸  gates rápidos en verde, la suite completa NO corrió (no es un rojo)")
+    print(head + f" · {out_p.relative_to(root).as_posix()}")
+    if has_suite and slow > 2 * SLOW_SUITE_SECONDS and not smoke and not only:
+        print(f"   ℹ️  la suite tarda ~{int(slow // 60)} min y no hay `workflow.smoke_cmd`: declarà ahí las pruebas "
+              "de registro (conteos de permisos, cabeza de migraciones, semillas) para verlas en segundos")
+    if cut_pending:
+        print(f"✂  Cortá acá: anotá `## Estado` en el REQ, pedile al usuario que escriba `/clear` y después "
+              f"`/kuraka-directo --continuar {a.req}`; la sesión nueva lanza esta misma corrida.")
+        return 1
     if ctx >= CUT_SESSION_TOKENS:
         print(f"✂  la sesión carga ~{ctx // 1000}K tokens y cada turno los relee. "
               + ("Buen punto de corte: " if green else "Cortá YA, antes de arreglar el rojo (queda en este registro y en su log): ")

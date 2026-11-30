@@ -313,6 +313,33 @@ def check_session(rep: Report) -> None:
         rep.add("sesion", OK, f"sesión liviana (~{ctx // 1000}K de contexto)")
 
 
+CUT_SESSION_TOKENS = 300_000
+
+
+def check_continuation(root: Path, req: str, rep: Report, allow: bool) -> None:
+    """`--continuar` typed in the SAME heavy session continues nothing: the
+    context is still there and the next gates run cuts it again (C19b was
+    resumed twice in the session that had been told to stop, 692K -> 814K)."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    try:
+        prev = json.loads((root / kc.config_docs_root(root) / "checkpoints" / f"PREFLIGHT-{req}.json")
+                          .read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not sid or sid not in (prev.get("sessions") or []):
+        return
+    ctx, _ = kc.session_context(kc.session_transcripts([sid]))
+    if ctx < CUT_SESSION_TOKENS:
+        return
+    msg = f"esta es la MISMA sesión que ya llevaba el ciclo (~{ctx // 1000}K de contexto): continuar acá no corta nada"
+    if allow:
+        rep.add("continuar", WARN, msg + " — aceptado con --misma-sesion")
+    else:
+        rep.add("continuar", FAIL, msg,
+                "detenete y pedile al usuario que escriba `/clear` (o abra otra terminal) y repita el comando; "
+                "--misma-sesion solo si el usuario lo pide con esas palabras")
+
+
 def check_doctor(vault: Path, root: Path, rep: Report) -> None:
     doctor = vault / "kuraka-doctor.py"
     if not doctor.is_file():
@@ -437,6 +464,8 @@ def main() -> int:
     ap.add_argument("--sin-reusar", action="store_true",
                     help="medir la línea base aunque exista un verde registrado sobre este mismo código")
     ap.add_argument("--gates", action="store_true", help="línea base de tests + lint + typecheck")
+    ap.add_argument("--misma-sesion", action="store_true",
+                    help="continuar el ciclo en la misma sesión pesada (decisión del usuario)")
     ap.add_argument("--timeout", type=int, default=0,
                     help="segundos por gate de línea base (por defecto workflow.gate_timeout del config, o 900)")
     ap.add_argument("--permitir-base-roja", default="", metavar="MOTIVO",
@@ -469,6 +498,8 @@ def main() -> int:
     check_doctor(vault, root, rep)
     if args.req:
         check_session(rep)
+        if not (args.tests or args.gates):
+            check_continuation(root, args.req, rep, args.misma_sesion)
     baseline = []
     if args.tests or args.gates:
         kinds = ("test_cmd", "lint_cmd", "typecheck_cmd") if args.gates else ("test_cmd",)
