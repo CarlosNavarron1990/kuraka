@@ -274,6 +274,17 @@ user the scenarios of §5 so they validate in parallel. If it answers `⏸ … �
 instead of running the suite, the session is too heavy to wait an hour in:
 write `## Estado`, stop, and let the new session launch it.
 
+**Suites run only through `kuraka-gates.py`** — never a `make …test`, a wait
+loop or a load check of your own. To repeat one suite, `--solo
+frontend.test_cmd` (the others are kept from the last record over the same
+code). A busy machine (exit 75, `OCUPADO`) is retried by the script itself for
+up to `workflow.busy_wait` seconds; if it answers `⏳`, repeat that `--solo`,
+never a workaround. **Never end your turn waiting on a background command that
+has no time limit** — C20c built its own loop, read the load wrong, and the
+cycle sat 86 minutes until the user asked what was missing. `kuraka-close`
+refuses a record that is not green (`--sin-gates-verdes "motivo"` is the
+user's waiver, not yours).
+
 **A first pass with a BLOCKER or CRITICAL gets a second pass** by the same
 reviewer, over the hunks that changed since — fixes nobody read are the
 unreviewed code of the cycle. `kuraka-close` refuses to close without it

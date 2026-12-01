@@ -300,6 +300,11 @@ workflow:
   # stops them — two 48-minute runs of one cycle were three such tests.
   # smoke_cmd: "pytest -q -m registry"
 
+  # Optional. Seconds kuraka-gates keeps retrying a suite the project refuses
+  # because the machine is busy (exit 75 / "OCUPADO") before recording it as
+  # busy — never green. Default 600.
+  # busy_wait: 600
+
   # Optional. Seconds ONE gate command may take (kuraka-preflight's baseline and
   # kuraka-gates). Set it when the full suite takes longer than 15 minutes —
   # a baseline cut by the default gives no verdict and has to be run again.

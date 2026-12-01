@@ -164,6 +164,8 @@ def main() -> int:
                          "Por defecto, las que registró kuraka-preflight.")
     ap.add_argument("--sin-segunda-revision", default="", metavar="MOTIVO",
                     help="Directo: cerrar aunque una revisión con BLOCKER/CRITICAL no tuvo segunda pasada")
+    ap.add_argument("--sin-gates-verdes", default="", metavar="MOTIVO",
+                    help="Directo: cerrar aunque el último registro de gates no esté en verde (queda registrado)")
     ap.add_argument("--sin-aceptacion", default="", metavar="MOTIVO",
                     help="cerrar aunque el usuario no haya aceptado (queda registrado)")
     ap.add_argument("--allow-incomplete-retro", action="store_true")
@@ -326,11 +328,24 @@ def main() -> int:
         if not (isinstance(gates, list) and gates):
             warns.append("Directo: no hay registro de gates (`kuraka-gates.py --req <REQ>` antes de la revisión) "
                          "— un bloqueante de revisión que es un test roto es un gate que no se corrió")
-        elif measured and (measured.get("deferred") or measured.get("stage") == "pre-revision"):
-            warns.append("Directo: el último registro de gates es el PREVIO a la revisión — falta la corrida "
-                         "completa después de los arreglos (`kuraka-gates.py --req <REQ>`)")
-        elif any(isinstance(g, dict) and g.get("exit") not in (0, "0") for g in gates):
-            warns.append("Directo: el último registro de gates tiene alguno en ROJO")
+        elif measured and (measured.get("deferred") or measured.get("stage") == "pre-revision"
+                           or measured.get("busy") or any(isinstance(g, dict) and g.get("exit") not in (0, "0")
+                                                          for g in gates)):
+            # C20c closed over a record whose frontend suite never ran (the machine was busy); the green run
+            # that replaced it lived only in a scratchpad log. The record is the evidence: it must be green.
+            busy = measured.get("busy") or [g.get("gate") for g in gates if isinstance(g, dict) and g.get("busy")]
+            if measured.get("deferred") or measured.get("stage") == "pre-revision":
+                msg = ("el último registro de gates es el PREVIO a la revisión — falta la corrida completa después "
+                       "de los arreglos (`kuraka-gates.py --req <REQ>`)")
+            elif busy:
+                msg = (f"{', '.join(busy)} no corrió (equipo ocupado) — repetí solo esa: "
+                       f"`kuraka-gates.py --req <REQ> --solo {busy[0]}`")
+            else:
+                msg = "el último registro de gates tiene alguno en ROJO"
+            if args.sin_gates_verdes.strip():
+                warns.append(f"Directo: {msg} — aceptado: {args.sin_gates_verdes.strip()}")
+            else:
+                blockers.append(f"Directo: {msg}, o --sin-gates-verdes \"motivo\"")
         elif measured:
             oks.append(f"gates medidos en verde ({len(gates)}) · {measured.get('ran_at', '')}")
         else:

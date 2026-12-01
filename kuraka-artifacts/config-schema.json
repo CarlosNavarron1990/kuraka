@@ -279,6 +279,11 @@
           "description": "Optional. The project's fast test gate (seconds): the registry tests a change to shared data breaks far from where it was made. kuraka-gates runs it before the suites.",
           "type": "string"
         },
+        "busy_wait": {
+          "description": "Optional. Seconds kuraka-gates keeps retrying a suite the project refuses as busy (exit 75 / OCUPADO) before recording it as busy. Default 600.",
+          "type": "integer",
+          "minimum": 0
+        },
         "gate_timeout": {
           "description": "Optional. Seconds one gate command may take (kuraka-preflight baseline and kuraka-gates). Defaults: 900 baseline, 1800 gates.",
           "type": "integer",

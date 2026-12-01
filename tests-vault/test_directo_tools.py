@@ -368,3 +368,72 @@ def test_a_deferred_suite_is_not_a_red_and_does_not_block_the_next_one(tmp_path)
     rec = json.loads((d / "GATES-REQ-1.json").read_text())
     assert r.returncode == 0 and rec["green"] and rec["deferred"] == ["backend.test_cmd"], r.stdout
     assert not (root / "backend-ran").exists() and (root / "frontend-ran").exists()
+
+
+def _two_suites(tmp_path: Path, backend: str, frontend: str, extra: str = "") -> Path:
+    root = tmp_path / "app"
+    root.mkdir()
+    (tmp_path / "backend.py").write_text(backend)
+    (tmp_path / "frontend.py").write_text(frontend)
+    (root / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\nstack:\n  backend:\n"
+        f"    test_cmd: \"{PY} {tmp_path / 'backend.py'}\"\n"
+        f"  frontend:\n    test_cmd: \"{PY} {tmp_path / 'frontend.py'}\"\n"
+        "architecture:\n  paths:\n    docs_process_root: docs/process/\n" + extra)
+    return root
+
+
+def test_a_suite_is_as_slow_as_its_recent_runs_not_its_worst_ever(tmp_path):
+    """C20c: the backend suite went from 58 to 10 minutes and the 58 kept deferring it."""
+    root = project(tmp_path, test="-c \"open('suite-ran','w').write('x')\"")
+    d = root / "docs" / "process" / "checkpoints"
+    d.mkdir(parents=True)
+    for i, secs in enumerate([3500, 40, 45, 50]):
+        (d / f"GATES-REQ-{i}.json").write_text(json.dumps({
+            "req": f"REQ-{i}", "ran_at": f"2026-01-0{i + 1}T00:00:00+00:00", "green": True,
+            "gates": [{"gate": "backend.test_cmd", "exit": 0, "seconds": secs}]}))
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-9", "--pre-revision")
+    assert r.returncode == 0 and (root / "suite-ran").exists(), r.stdout
+
+
+def test_a_busy_machine_is_waited_for_and_never_recorded_as_a_pass(tmp_path):
+    """C20c: the project refused the suite (exit 75) and the session's own wait loop never ended."""
+    busy_once = ("import pathlib, sys\np = pathlib.Path(__file__).with_suffix('.n')\n"
+                 "n = int(p.read_text()) if p.exists() else 0\np.write_text(str(n + 1))\n"
+                 "if n == 0:\n    print('OCUPADO (exit 75): carga alta'); sys.exit(2)\n")
+    root = _two_suites(tmp_path, "pass\n", busy_once, "workflow:\n  busy_wait: 5\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert r.returncode == 0 and rec["green"] and "ocupado" in r.stdout, r.stdout
+    fe = [g for g in rec["gates"] if g["gate"] == "frontend.test_cmd"][0]
+    assert fe["exit"] == 0 and fe["busy_wait_s"] >= 1 and "busy" not in fe
+    # always busy: not green, said so, and the close refuses it
+    (tmp_path / "frontend.py").write_text("import sys\nprint('OCUPADO (exit 75)'); sys.exit(2)\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert r.returncode == 1 and not rec["green"] and rec["busy"] == ["frontend.test_cmd"]
+    assert "No es un rojo" in r.stdout and "--solo frontend.test_cmd" in r.stdout, r.stdout
+    (root / ".claude" / "directo").mkdir(parents=True)
+    (root / ".claude" / "directo" / "REQ-1.json").write_text('{"mode": "directo", "cycle_id": "REQ-1", "status": "closed"}')
+    close = run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup", "--sin-aceptacion", "prueba")
+    assert close.returncode == 1 and "✗ Directo: frontend.test_cmd no corrió (equipo ocupado)" in close.stdout
+    close = run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup", "--sin-aceptacion", "prueba",
+                "--sin-gates-verdes", "la corrí aparte")
+    assert "⚠ Directo: frontend.test_cmd" in close.stdout and "aceptado: la corrí aparte" in close.stdout
+    assert "✗ Directo" not in close.stdout, close.stdout
+
+
+def test_solo_one_suite_keeps_the_others_from_the_last_record_over_the_same_code(tmp_path):
+    """C20c: `--solo test_cmd` re-ran the 10-minute backend suite to repeat the frontend one."""
+    count = "import pathlib\np = pathlib.Path(__file__).with_suffix('.n')\np.write_text(str(int(p.read_text()) + 1 if p.exists() else 1))\n"
+    root = _two_suites(tmp_path, count, "import sys\nsys.exit(1)\n")
+    git(root, "init", "-q")
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-1").returncode == 1
+    (tmp_path / "frontend.py").write_text("pass\n")
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "frontend.test_cmd")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert r.returncode == 0 and rec["green"] and not rec["partial"], r.stdout
+    assert (tmp_path / "backend.n").read_text() == "1"                      # the backend suite did not run again
+    assert [g["gate"] for g in rec["gates"]] == ["backend.test_cmd", "frontend.test_cmd"]
+    assert rec["gates"][0].get("kept_from") and "conservados" in r.stdout
+    assert run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "nada").returncode == 2

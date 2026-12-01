@@ -27,6 +27,18 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Tras C20c (editorial, 2026-11-30): el ciclo quedó 86 min parado esperando una suite que nunca arrancó.**
+  - `kuraka-gates`: una suite que el proyecto rechaza por equipo ocupado (exit 75 / `OCUPADO`) se reintenta hasta
+    `workflow.busy_wait` s (600) y, si sigue ocupada, queda `busy` — ni rojo ni verde. La sesión había armado su
+    propio bucle de espera, leyó mal `vm.loadavg` y terminó el turno esperando para siempre.
+  - `--solo` acepta un gate (`frontend.test_cmd`) y conserva los demás del último registro sobre el mismo código:
+    repetir el frontend ya no relanza los 10 min del backend.
+  - La duración de una suite es la mediana de sus 3 últimas corridas, no el peor registro histórico (la suite del
+    backend seguía "tardando 58 min" después de bajar a 10).
+  - `kuraka-close` NO cierra con un registro de gates rojo, ocupado o previo a la revisión (`--sin-gates-verdes
+    "motivo"` = dispensa del usuario). C20c cerró sobre un registro rojo con la corrida verde en un log temporal.
+  - Skill Directo: las suites solo por `kuraka-gates`; nunca terminar el turno esperando un proceso sin límite.
+
 - **Tras el diagnóstico de C20b (editorial, 2026-11-30).**
   - `kuraka-permisos`: un comando compuesto (`cd … && pytest … > log 2>&1; echo "exit=$?"`) cuyas partes ya están
     todas en la lista del relevo se aprueba solo, con una línea en `auto.jsonl`; lo prohibido se rechaza; se pregunta

@@ -33,8 +33,16 @@ it runs once, after the review's fixes — C19b ran a 50-minute suite before the
 review and again after it. A heavy session does not start a slow suite either:
 the new session launches it (`--sin-corte` overrides).
 
+A suite the project refuses because the machine is busy (exit 75, "OCUPADO")
+is retried here until the load drops, up to `workflow.busy_wait` seconds
+(600 by default), and recorded as `busy` — never as a pass. C20c: the session
+improvised its own wait loop, read the load wrong and waited 86 minutes for a
+suite that never started. `--solo` takes a kind (`test_cmd`) or one gate
+(`frontend.test_cmd`); the gates it does not re-run are kept from the last
+record over the same code, so re-running one suite never re-runs the others.
+
 Usage:
-    kuraka-gates.py <root> --req REQ [--pre-revision] [--timeout N] [--solo test_cmd,lint_cmd] [--todo]
+    kuraka-gates.py <root> --req REQ [--pre-revision] [--timeout N] [--solo test_cmd,frontend.test_cmd] [--todo]
 
 Exit 0 = every gate green · 1 = at least one red · 2 = nothing to run.
 """
@@ -62,15 +70,30 @@ CUT_SESSION_TOKENS = 300_000  # above this, the review + validation turns cost m
 SLOW_SUITE_SECONDS = 300      # a suite slower than this runs once per cycle and never in a heavy session
 
 
+RECENT_RUNS = 3          # a suite's duration = the median of its last finished runs
+BUSY_EXIT = 75
+BUSY_TEXT = re.compile(r"\bOCUPADO\b|\(exit 75\)|\bError 75\b")
+
+
 def slowest_suite(pre, root: Path, gate: str = "") -> float:
-    """Seconds of the slowest finished test suite this project has recorded (of `gate` alone when given)."""
-    slow = 0.0
-    for _, d in pre.past_gates(root):
+    """Seconds a test suite takes NOW: the median of its last finished runs (of `gate` alone when given; the
+    slowest suite otherwise). Not the worst ever recorded: editorial's backend suite went from 58 to 10 minutes
+    and the old record kept it '58 minutes' for every cycle after (C20c)."""
+    runs: "dict[str, list[float]]" = {}
+    for _, d in pre.past_gates(root):                       # newest first
         for g in d.get("gates") or []:
             name = str(g.get("gate", "")) if isinstance(g, dict) else ""
-            if name.endswith(".test_cmd") and (not gate or name == gate) and g.get("exit") not in (None, 124):
-                slow = max(slow, float(g.get("seconds") or 0))
-    return slow
+            if (name.endswith(".test_cmd") and (not gate or name == gate)
+                    and g.get("exit") not in (None, 124, BUSY_EXIT) and not g.get("busy")):
+                if len(runs.setdefault(name, [])) < RECENT_RUNS:
+                    runs[name].append(float(g.get("seconds") or 0))
+    meds = [sorted(v)[len(v) // 2] for v in runs.values() if v]
+    return max(meds, default=0.0)
+
+
+def is_busy(rc: int, out: str) -> bool:
+    """The project refused to start the suite because the machine is loaded (not a red)."""
+    return rc == BUSY_EXIT or (rc != 0 and bool(BUSY_TEXT.search(out[-4000:])))
 
 
 def _preflight():
@@ -188,7 +211,9 @@ def main(argv: "list[str] | None" = None) -> int:
                     help="correr una suite lenta aunque la sesión esté pesada")
     ap.add_argument("--platform", default=".claude")
     ap.add_argument("--solo", default="",
-                    help="lista separada por comas: test_cmd,lint_cmd,typecheck_cmd,pre_review_cmd,smoke_cmd")
+                    help="lista separada por comas de tipos (test_cmd,lint_cmd,typecheck_cmd,pre_review_cmd,"
+                         "smoke_cmd) o de gates (frontend.test_cmd): corre solo esos y conserva el resto del "
+                         "último registro sobre el mismo código")
     a = ap.parse_args(argv)
     root = Path(a.root).expanduser().resolve()
     cfg_p = root / "kuraka.config.yaml"
@@ -198,14 +223,22 @@ def main(argv: "list[str] | None" = None) -> int:
     pre = _preflight()
     cfg = pre.config_scalars(cfg_p.read_text(encoding="utf-8", errors="ignore"))
     only = {x.strip() for x in a.solo.split(",") if x.strip()}
-    todo = [(f"{side}.{kind}", cmd) for side, kind, cmd in pre.gate_commands(cfg)
-            if not pre.is_placeholder(cmd) and (not only or kind in only)]
-    extra = cfg.get("workflow.pre_review_cmd")
-    if extra and not pre.is_placeholder(extra) and (not only or "pre_review_cmd" in only):
-        todo.append(("workflow.pre_review_cmd", extra))
+    every = [(f"{side}.{kind}", kind, cmd) for side, kind, cmd in pre.gate_commands(cfg) if not pre.is_placeholder(cmd)]
+    for kind in ("pre_review_cmd", "smoke_cmd"):
+        extra = cfg.get(f"workflow.{kind}")
+        if extra and not pre.is_placeholder(extra):
+            every.append((f"workflow.{kind}", kind, extra))
+    todo = [(name, cmd) for name, kind, cmd in every if not only or kind in only or name in only]
+    unknown = only - {k for _, k, _ in every} - {n for n, _, _ in every}
+    if unknown:
+        print(f"❌ --solo no reconoce: {', '.join(sorted(unknown))} (gates: {', '.join(n for n, _, _ in every)})",
+              file=sys.stderr)
+        return 2
     smoke = cfg.get("workflow.smoke_cmd")
-    if smoke and not pre.is_placeholder(smoke) and (not only or "smoke_cmd" in only):
-        todo.append(("workflow.smoke_cmd", smoke))
+    try:
+        busy_wait = float(cfg.get("workflow.busy_wait") or 600)
+    except ValueError:
+        busy_wait = 600.0
     if not todo:
         print("⚠️  ningún gate que correr (revisá stack.*.test_cmd / lint_cmd / typecheck_cmd)")
         return 2
@@ -253,17 +286,34 @@ def main(argv: "list[str] | None" = None) -> int:
             continue
         t0 = time.time()
         rc, out = pre.sh(cmd, root, timeout=timeout)
+        waited, deadline = 0.0, time.time() + busy_wait
+        while is_busy(rc, out) and time.time() < deadline:
+            if not waited:
+                print(f"   … {name}: el equipo está ocupado; reintento hasta {int(busy_wait // 60) or 1} min "
+                      f"(carga {os.getloadavg()[0]:.1f})", flush=True)
+            pause = min(30.0, max(1.0, busy_wait / 10), max(0.0, deadline - time.time()))
+            time.sleep(pause)
+            waited += pause
+            t0 = time.time()
+            rc, out = pre.sh(cmd, root, timeout=timeout)
+        busy = is_busy(rc, out)
         tail = [l for l in out.splitlines() if l.strip()][-8:]
         res = {"gate": name, "cmd": cmd, "exit": rc, "seconds": round(time.time() - t0, 1), "tail": tail}
+        if waited:
+            res["busy_wait_s"] = round(waited)
+        if busy:
+            res["busy"] = True
         try:
             lp = log_path(root, a.req, name)
             lp.write_text(out, encoding="utf-8", errors="replace")
             res["log"] = str(lp)
         except OSError:
             lp = None
-        mark = "✓" if rc == 0 else "✗"
-        print(f"   {mark} {name}  exit {rc}  ({res['seconds']}s)  {cmd}")
-        if rc != 0:
+        mark = "✓" if rc == 0 else "⏳" if busy else "✗"
+        print(f"   {mark} {name}  exit {rc}  ({res['seconds']}s)  {cmd}"
+              + (f"  — OCUPADO tras {int(busy_wait // 60) or 1} min de reintentos: NO es un rojo ni un verde; "
+                 f"repetí solo esta con `--solo {name}`" if busy else ""))
+        if rc != 0 and not busy:
             failed = failed_lines(out)
             if failed:
                 res["failed"] = failed
@@ -272,11 +322,31 @@ def main(argv: "list[str] | None" = None) -> int:
             if lp:
                 print(f"       salida completa: {lp}  (leela ahí; no repitas la suite para saber qué falló)")
         results.append(res)
+    code = pre.code_fingerprint(root)
+    kept: "list[str]" = []
+    if only:
+        # what --solo did not re-run is taken from the last record over the SAME code
+        try:
+            prev = json.loads(gates_path(root, a.req).read_text(encoding="utf-8"))
+        except Exception:
+            prev = {}
+        if prev.get("code") and prev.get("code") == code:
+            ran = {r["gate"] for r in results}
+            for r in prev.get("gates") or []:
+                if isinstance(r, dict) and r.get("gate") not in ran:
+                    results.append({**r, "kept_from": prev.get("ran_at", "")})
+                    kept.append(str(r.get("gate")))
+            order = {n: i for i, (n, _, _) in enumerate(every)}
+            results.sort(key=lambda r: order.get(r["gate"], 99))
     deferred = [r["gate"] for r in results if r.get("deferred")]
+    busy_gates = [r["gate"] for r in results if r.get("busy")]
+    missing = [n for n, _, _ in every if n not in {r["gate"] for r in results}]
     green = all(r["exit"] == 0 for r in results if not r.get("deferred")) and not (late and not a.todo)
     record = {"req": a.req, "ran_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "green": green, "partial": bool(only) or bool(deferred), "tree": tree_fingerprint(pre, root),
-              "code": pre.code_fingerprint(root), "gates": results}
+              "green": green, "partial": bool(missing) or bool(deferred), "tree": tree_fingerprint(pre, root),
+              "code": code, "gates": results}
+    if busy_gates:
+        record["busy"] = busy_gates
     if a.pre_revision:
         record["stage"] = "pre-revision"
     if deferred:
@@ -290,6 +360,11 @@ def main(argv: "list[str] | None" = None) -> int:
     out_p.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     cut_pending = bool(deferred) and not a.pre_revision
     head = "❌ hay gates en ROJO" if not green else "✅ gates en verde"
+    if not green and busy_gates and all(r["exit"] == 0 or r.get("busy") or r.get("deferred") for r in results):
+        head = (f"⏳ {', '.join(busy_gates)} no corrió: el equipo siguió ocupado. No es un rojo; tampoco cierra. "
+                f"Repetí solo esa con `--solo {busy_gates[0]}` (las demás se conservan)")
+    if kept:
+        print(f"   ↺ conservados del registro anterior sobre el mismo código: {', '.join(kept)}")
     if green and deferred:
         head = ("✅ gates rápidos en verde — podés lanzar la revisión; la suite completa corre después de sus arreglos"
                 if a.pre_revision else "⏸  gates rápidos en verde, la suite completa NO corrió (no es un rojo)")

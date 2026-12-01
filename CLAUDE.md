@@ -169,6 +169,9 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   for after the review's fixes: one full run per cycle. `workflow.smoke_cmd` = the project's fast test
 #   gate, run before the suites. A session over 300K does not start a slow suite (`--sin-corte`), and
 #   `kuraka-preflight --req` without --tests fails with `[continuar]` in the same heavy session (`--misma-sesion`).
+#   A suite refused as busy (exit 75 / OCUPADO) is retried up to `workflow.busy_wait` s (600) and recorded `busy`,
+#   never green. `--solo frontend.test_cmd` re-runs one gate and keeps the rest from the last record over the same
+#   code. A suite's duration = median of its last 3 runs. kuraka-close refuses a non-green record (--sin-gates-verdes).
 # Relay: carry a Directo cycle across FRESH headless sessions (`claude -p "/kuraka-directo --continuar REQ --relevo"`)
 # until it needs the user — nobody types /clear. Each session ends with `--marcar continuar|usuario|listo|cerrado`.
 # Unattended permissions: edits accepted, Bash limited to the cycle's commands (+ workflow.relevo_permitir),
