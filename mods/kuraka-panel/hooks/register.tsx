@@ -452,7 +452,6 @@ export const register: Register = (on, options) => {
     const eta = s.typical && s.status === 'active' && Number.isFinite(started) ? started + s.typical * 60_000 : 0
     const active = s.status === 'active' || s.status === 'abriendo'
     const needsYou = s.permisos.length > 0 || s.handoffNext === 'usuario' || (s.pending.length > 0 && !s.relayRunning)
-    const lastYou = [...s.events].reverse().find(x => x.who === 'vos')
     const pct = Math.round((s.relayRunning ? s.relayCtx : ctx) / 3000)
     const TONE: Record<string, string> = { ok: 'success', warn: 'warning', bad: 'error' }
     const Conn = ({ lit }: { lit: boolean }) => (
@@ -531,17 +530,7 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Box {...boxP} borderColor={needsYou ? 'error' : 'subtle'} width={30} flexShrink={0}>
-            <Text bold>● VOS</Text>
-            <Text>te necesitó <Text bold>{s.touches}</Text> {s.touches === 1 ? 'vez' : 'veces'}</Text>
-            <Text dimColor wrap="truncate-end">última: {lastYou ? `${hm(lastYou.t)} ${lastYou.what}` : '—'}</Text>
-            <Text color={needsYou ? 'error' : undefined} inverse={needsYou} dimColor={!needsYou}>
-              {needsYou ? ' ▸ decisión pendiente ' : ' sin decisiones pendientes'}
-            </Text>
-            <Text dimColor>no escribís código:</Text>
-            <Text dimColor>decidís y validás</Text>
-          </Box>
+        <Box flexDirection="row" marginTop={1}>
           <Box {...boxP} borderColor={s.relayRunning || !active ? 'subtle' : 'text'} flexGrow={1}>
             <Box flexDirection="row" gap={2}>
               <Box flexDirection="column">{MASCOT.map(l => <Text color="#D97757" key={l}>{l}</Text>)}</Box>
@@ -641,6 +630,7 @@ export const register: Register = (on, options) => {
             contexto {Math.round((s.relayRunning ? s.relayCtx : ctx) / 1000)}K ({pct}%)
           </Text>
           <Text dimColor>⏱ {mins(since(s.startedAt, now))}</Text>
+          <Text dimColor>te necesitó {s.touches} {s.touches === 1 ? 'vez' : 'veces'}</Text>
         </Box>
       </Box>
     )

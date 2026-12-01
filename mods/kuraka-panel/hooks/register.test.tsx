@@ -75,7 +75,7 @@ test('el panel muestra el relevo, los gates, la revisión y lo que te necesita',
   expect((await ui.find({ type: 'Text', text: /siguió en otra: falta la capa 4/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /LECCIONES · 1/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /EL RELEVO TRABAJA/ }))).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /● VOS/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /te necesitó/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /PARA VOS · EL RELEVO SIGUE/ }))).toBeTruthy()
   await ui.unmount()
 })
