@@ -279,6 +279,11 @@
           "description": "Optional. The project's fast test gate (seconds): the registry tests a change to shared data breaks far from where it was made. kuraka-gates runs it before the suites.",
           "type": "string"
         },
+        "max_lineas_ciclo": {
+          "description": "Optional. Lines a Directo cycle may add (code + tests, process docs excluded) before kuraka-gates says to cut the rest into another ticket. Default 2000.",
+          "type": "integer",
+          "minimum": 1
+        },
         "busy_wait": {
           "description": "Optional. Seconds kuraka-gates keeps retrying a suite the project refuses as busy (exit 75 / OCUPADO) before recording it as busy. Default 600.",
           "type": "integer",

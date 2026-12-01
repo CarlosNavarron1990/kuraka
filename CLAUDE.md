@@ -172,6 +172,10 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   A suite refused as busy (exit 75 / OCUPADO) is retried up to `workflow.busy_wait` s (600) and recorded `busy`,
 #   never green. `--solo frontend.test_cmd` re-runs one gate and keeps the rest from the last record over the same
 #   code. A suite's duration = median of its last 3 runs. kuraka-close refuses a non-green record (--sin-gates-verdes).
+#   Every run records the cycle's size (`lineas_ciclo`, lines added since the preflight baseline) and prints `✂ alcance`
+#   over `workflow.max_lineas_ciclo` (2000). kuraka-close, for Directo, also demands acceptance tests locked before the
+#   code (--sin-pruebas-bloqueadas), the e2e-tester when screens changed (--sin-e2e) and an architect-reviewer pass on
+#   the REQ for an L cycle or one with a migration (--sin-diseno) — the user's waivers, never the session's.
 # Relay: carry a Directo cycle across FRESH headless sessions (`claude -p "/kuraka-directo --continuar REQ --relevo"`)
 # until it needs the user — nobody types /clear. Each session ends with `--marcar continuar|usuario|listo|cerrado`.
 # Unattended permissions: edits accepted, Bash limited to the cycle's commands (+ workflow.relevo_permitir),

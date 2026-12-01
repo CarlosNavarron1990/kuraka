@@ -129,6 +129,22 @@ Two things in that document are checked again before the review (§3):
   The relay runs them in parallel only when the routes do not overlap and none
   has a migration; otherwise one after another. A PR over ~3,000 added lines averages two rounds of
   requested changes; the two worst of one repo were 10K and 18K.
+- **Size, estimated before a line exists.** Write `## Tamaño estimado: ~N
+  líneas` (code + tests) in the REQ. Over 2,000 lines or over 6 scenarios,
+  propose the split to the user NOW — the delegated cycle's analyst cut every
+  requirement into stories; Directo had nobody doing it and C20/C20b reached
+  4,700 lines, while C20c (860) was the cleanest cycle. `kuraka-gates` measures
+  the real size on every run and prints `✂ alcance` past
+  `workflow.max_lineas_ciclo` (2000): then close what is complete and propose
+  the rest as `<REQ>b`.
+
+**Size L, or a migration: the design is reviewed before the code.** Launch
+`architect-reviewer` on the REQ document (no code exists yet): the data model,
+the migration and its rollback, the lock order, tenant isolation,
+testability. Persist its report as `reviews/<REQ>-architect-reviewer.md`, fix
+the plan, and tell the user what changed. One run, minutes — not the
+delegated cycle's chain of documents. `kuraka-close` refuses an L or migrating
+cycle without it (`--sin-diseno "motivo"` is the user's waiver).
 
 **Size M or L: hand §2–§4 to the relay** once the user has agreed the document
 and the preflight is done. This session stays light for what needs the user
@@ -157,6 +173,24 @@ project learned cycle after cycle; here it is read once. If the requirement
 references a design (a Pencil frame, a Figma link, a design file), open it
 before writing the screen — the design defines how it looks, the requirement
 what it does.
+
+**Acceptance tests first, then lock them.** Before any production code, write
+one test per agreed scenario that can be automated — in its OWN file(s)
+(`test_<feature>_acceptance.py`, `<Feature>.acceptance.test.tsx`), asserting
+the business result the scenario states — run them, see them RED for the
+right reason (the behaviour is missing, not an import error), and lock them:
+
+```bash
+python3 "${KURAKA_VAULT}/kuraka-testlock.py" lock <project-root> --req <REQ> <acceptance test files>
+```
+
+From then on the oracle is fixed: the code bends to the test, never the
+reverse (editing a locked file needs the user's unlock). The tests you add
+while building go in other files. The delegated cycle did this with a
+separate writer (phase 3.95); no Directo cycle did after C16, so the same
+session wrote the code and the tests that judged it. `kuraka-close` refuses a
+Directo cycle without the lock (`--sin-pruebas-bloqueadas "motivo"` — the
+user's waiver, e.g. a change with no automatable scenario).
 
 Then edit directly, tests alongside the code — with **Edit / Write**, not with
 shell redirections or inline scripts: the write guard reads both, and a diff
@@ -253,7 +287,10 @@ Add `security-reviewer` only if the change touches auth/permissions, personal
 data, money, crypto or an external provider, `migration-reviewer` only if
 there is a migration, and `e2e-tester` if the change adds or changes screens
 (it walks the agreed scenarios in the running app) — in the same message, so
-they run in parallel. When §2's concurrency rule applied, tell the reviewer to
+they run in parallel. The `e2e-tester` is NOT optional when screens changed:
+`kuraka-close` refuses the cycle without its report (`--sin-e2e "motivo"` is
+the user's waiver). Five of eight Directo acceptances were "delegated" —
+nobody but the author looked at the screens. When §2's concurrency rule applied, tell the reviewer to
 try to break the lock order with a second session: automated reviews approved
 round after round a PR whose late blockers were all races.
 

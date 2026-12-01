@@ -264,7 +264,7 @@ def test_close_stamps_the_main_sessions_real_spend(tmp_path):
                         "--req", req, "--mode", "directo", "--size", "M"], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     r = subprocess.run([sys.executable, str(VAULT / "kuraka-close.py"), str(proj), "--vault", str(store),
-                        "--req", req], capture_output=True, text=True, env=env)
+                        "--req", req, "--sin-pruebas-bloqueadas", "prueba"], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "sesión principal: 2 turno(s)" in r.stdout
     meta = (store / "projects" / "app" / "cycles" / req / "meta.yaml").read_text()
@@ -292,6 +292,7 @@ def _directo_project(tmp_path, req):
     (dp / "agent-retrospectives" / f"RETRO-{req}.md").write_text("# retro\n\n## Confidence: HIGH\n")
     (dp / "checkpoints" / f"PREFLIGHT-{req}.json").write_text(json.dumps(
         {"started_at": "2099-01-01T00:00:00+00:00", "mode": "directo", "size": "M", "sessions": ["s1"]}))
+    (dp / "checkpoints" / f"TESTLOCK-{req}.json").write_text(json.dumps({"req": req, "files": {}, "unlocks": []}))
     return store, proj, dp
 
 

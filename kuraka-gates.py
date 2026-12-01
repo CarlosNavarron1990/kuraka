@@ -41,6 +41,11 @@ suite that never started. `--solo` takes a kind (`test_cmd`) or one gate
 (`frontend.test_cmd`); the gates it does not re-run are kept from the last
 record over the same code, so re-running one suite never re-runs the others.
 
+Every run also measures the cycle's SIZE (lines added since the preflight's
+baseline, process paths excluded) and, over `workflow.max_lineas_ciclo` (2000),
+says to cut what is left into another ticket: C20 and C20b reached 4,700 lines
+and nobody saw it until the close; C20c, at 860, was the cleanest cycle.
+
 Usage:
     kuraka-gates.py <root> --req REQ [--pre-revision] [--timeout N] [--solo test_cmd,frontend.test_cmd] [--todo]
 
@@ -89,6 +94,30 @@ def slowest_suite(pre, root: Path, gate: str = "") -> float:
                     runs[name].append(float(g.get("seconds") or 0))
     meds = [sorted(v)[len(v) // 2] for v in runs.values() if v]
     return max(meds, default=0.0)
+
+
+MAX_CYCLE_LINES = 2000
+PROCESS_PATHS = (".claude/", ".agents/", ".codex/", ".cursor/")
+
+
+def baseline_head(root: Path, req: str) -> str:
+    try:
+        return json.loads((root / kc.config_docs_root(root) / "checkpoints" / f"PREFLIGHT-{req}.json")
+                          .read_text(encoding="utf-8")).get("baseline_git_head") or ""
+    except Exception:
+        return ""
+
+
+def cycle_size(root: Path, req: str) -> "tuple[int, list[str]] | None":
+    """(lines added, files) since the preflight's baseline head — working tree and untracked files
+    included, process and platform paths excluded. None without a baseline."""
+    base = baseline_head(root, req)
+    if not base:
+        return None
+    spec = importlib.util.spec_from_file_location("kuraka_prcheck_g", HERE / "kuraka-prcheck.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.diff_stats(root, base, (kc.config_docs_root(root).strip("/") + "/",) + PROCESS_PATHS)
 
 
 def is_busy(rc: int, out: str) -> bool:
@@ -347,6 +376,16 @@ def main(argv: "list[str] | None" = None) -> int:
               "code": code, "gates": results}
     if busy_gates:
         record["busy"] = busy_gates
+    try:
+        size = cycle_size(root, a.req)
+    except Exception:
+        size = None
+    try:
+        ceiling = int(cfg.get("workflow.max_lineas_ciclo") or MAX_CYCLE_LINES)
+    except ValueError:
+        ceiling = MAX_CYCLE_LINES
+    if size is not None:
+        record["lineas_ciclo"] = size[0]
     if a.pre_revision:
         record["stage"] = "pre-revision"
     if deferred:
@@ -363,6 +402,12 @@ def main(argv: "list[str] | None" = None) -> int:
     if not green and busy_gates and all(r["exit"] == 0 or r.get("busy") or r.get("deferred") for r in results):
         head = (f"⏳ {', '.join(busy_gates)} no corrió: el equipo siguió ocupado. No es un rojo; tampoco cierra. "
                 f"Repetí solo esa con `--solo {busy_gates[0]}` (las demás se conservan)")
+    if size is not None and size[0] > ceiling:
+        print(f"✂  alcance: el ciclo ya suma {size[0]} líneas en {len(size[1])} archivo(s), sobre el tope de {ceiling} "
+              "(`workflow.max_lineas_ciclo`). Cerrá lo que está completo y proponé al usuario pasar lo que falta a "
+              "otro ticket (`<REQ>b`) ANTES de seguir: los ciclos de más de 3000 líneas promedian dos rondas de revisión.")
+    elif size is not None:
+        print(f"   📏 tamaño del ciclo: {size[0]} líneas añadidas (tope {ceiling})")
     if kept:
         print(f"   ↺ conservados del registro anterior sobre el mismo código: {', '.join(kept)}")
     if green and deferred:

@@ -55,6 +55,31 @@ def _read_json(p: Path) -> dict:
         return {}
 
 
+UI_EXT = (".tsx", ".jsx", ".vue", ".svelte", ".html", ".css", ".scss")
+NOT_UI = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/e2e/|/__tests__/|/tests?/|/__mocks__/)")
+
+
+def _gates_mod():
+    spec = importlib.util.spec_from_file_location("kuraka_gates_c", HERE / "kuraka-gates.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def directo_scope(root: Path, req: str) -> dict:
+    """What the cycle touched that asks for more than one reviewer: screens and migrations."""
+    g = _gates_mod()
+    pre = g._preflight()
+    cfg_p = root / "kuraka.config.yaml"
+    cfg = pre.config_scalars(cfg_p.read_text(encoding="utf-8", errors="ignore")) if cfg_p.is_file() else {}
+    fe = (cfg.get("architecture.paths.frontend_root") or "frontend/").strip("/") + "/"
+    mig = (cfg.get("architecture.paths.migrations_root") or "").strip("/")
+    files = g.cycle_files(pre, root, req)
+    return {"pantallas": [f for f in files if f.startswith(fe) and f.endswith(UI_EXT) and not NOT_UI.search("/" + f)],
+            "migraciones": [f for f in files if mig and f.startswith(mig + "/") and f.endswith(".py")
+                            or (not mig and "/migrations/" in f)]}
+
+
 def find_retro(root: Path, docs_root: str, req: str) -> "Path | None":
     cands = []
     for d in kc._retro_dirs(root, docs_root):
@@ -166,6 +191,12 @@ def main() -> int:
                     help="Directo: cerrar aunque una revisión con BLOCKER/CRITICAL no tuvo segunda pasada")
     ap.add_argument("--sin-gates-verdes", default="", metavar="MOTIVO",
                     help="Directo: cerrar aunque el último registro de gates no esté en verde (queda registrado)")
+    ap.add_argument("--sin-pruebas-bloqueadas", default="", metavar="MOTIVO",
+                    help="Directo: cerrar sin pruebas de aceptación bloqueadas antes del código")
+    ap.add_argument("--sin-e2e", default="", metavar="MOTIVO",
+                    help="Directo: cerrar aunque el cambio tocó pantallas y el e2e-tester no las recorrió")
+    ap.add_argument("--sin-diseno", default="", metavar="MOTIVO",
+                    help="Directo: cerrar un ciclo L o con migración sin revisión de diseño previa")
     ap.add_argument("--sin-aceptacion", default="", metavar="MOTIVO",
                     help="cerrar aunque el usuario no haya aceptado (queda registrado)")
     ap.add_argument("--allow-incomplete-retro", action="store_true")
@@ -255,8 +286,9 @@ def main() -> int:
             oks.append("tests de aceptación bloqueados: intactos")
         else:
             blockers.append("tests de aceptación cambiados sin unlock:\n" + (r.stdout or "").strip())
-    else:
-        warns.append("sin tests de aceptación bloqueados (fase 3.95 no corrida)")
+    elif kc.normalize_mode(_read_json(root / docs_root / "checkpoints" / f"PREFLIGHT-{req}.json").get("mode", "")) \
+            not in ("directo", "ronda"):
+        warns.append("sin tests de aceptación bloqueados (fase 3.95 no corrida)")   # Directo: a demand, below
 
     # 4. telemetry: reconcile with / derive from the hook log
     telem_dir = root / docs_root / "agent-telemetry"
@@ -353,6 +385,42 @@ def main() -> int:
         ran: dict = {}
         for r_ in hruns:
             ran[str(r_.get("agent"))] = ran.get(str(r_.get("agent")), 0) + 1
+        # What the delegated pipeline did by role and Directo had dropped (2026-12-01): acceptance tests locked
+        # before the code, the screens walked by someone other than the author, the design read before building.
+        reviews_dir = root / docs_root / "reviews"
+        did = lambda agent: ran.get(agent, 0) > 0 or (reviews_dir / f"{req}-{agent}.md").is_file()  # noqa: E731
+
+        def demand(ok: bool, waiver: str, flag: str, msg: str, fine: str) -> None:
+            if ok:
+                oks.append(fine)
+            elif waiver.strip():
+                warns.append(f"Directo: {msg} — aceptado: {waiver.strip()}")
+            else:
+                blockers.append(f"Directo: {msg}, o {flag} \"motivo\"")
+        if decl.get("kind") != "ronda":
+            try:
+                scope = directo_scope(root, req)
+            except Exception:
+                scope = {"pantallas": [], "migraciones": []}
+            demand((root / docs_root / "checkpoints" / f"TESTLOCK-{req}.json").is_file(),
+                   args.sin_pruebas_bloqueadas, "--sin-pruebas-bloqueadas",
+                   "sin pruebas de aceptación bloqueadas — una prueba en rojo por escenario, bloqueada con "
+                   "`kuraka-testlock.py lock` ANTES del código (quien escribe el código no se fija su propio oráculo)",
+                   "pruebas de aceptación bloqueadas antes del código")
+            if scope["pantallas"]:
+                demand(did("e2e-tester"), args.sin_e2e, "--sin-e2e",
+                       f"el cambio toca {len(scope['pantallas'])} archivo(s) de pantalla "
+                       f"({', '.join(scope['pantallas'][:3])}) y el e2e-tester no recorrió los escenarios",
+                       "pantallas recorridas por el e2e-tester")
+            big = str(pre.get("size", "")).upper() == "L"
+            if big or scope["migraciones"]:
+                why = "tamaño L" if big else f"migración ({scope['migraciones'][0]})"
+                demand(did("architect-reviewer"), args.sin_diseno, "--sin-diseno",
+                       f"{why} sin revisión de diseño antes del código (`architect-reviewer` sobre el REQ)",
+                       f"diseño revisado antes del código ({why})")
+        lines = measured.get("lineas_ciclo") if measured else None
+        if isinstance(lines, int) and lines > 2000:
+            warns.append(f"Directo: el ciclo sumó {lines} líneas (tope 2000): partilo antes del código la próxima vez")
         for agent, reports in sorted(kc.blocking_reviews(root / docs_root / "reviews", req).items()):
             if ran.get(agent, 0) >= 2 or len(reports) >= 2:
                 oks.append(f"{agent}: bloqueante con segunda pasada")

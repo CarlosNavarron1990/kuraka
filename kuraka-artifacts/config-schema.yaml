@@ -305,6 +305,10 @@ workflow:
   # busy — never green. Default 600.
   # busy_wait: 600
 
+  # Optional. Lines a Directo cycle may add (code + tests; process docs out)
+  # before kuraka-gates prints `✂ alcance` and asks to cut the rest. Default 2000.
+  # max_lineas_ciclo: 2000
+
   # Optional. Seconds ONE gate command may take (kuraka-preflight's baseline and
   # kuraka-gates). Set it when the full suite takes longer than 15 minutes —
   # a baseline cut by the default gives no verdict and has to be run again.

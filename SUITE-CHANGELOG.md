@@ -27,6 +27,16 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Lo que el ciclo delegado hacía por rol y Directo había perdido (2026-12-01).** Comparativa delegado (C01–C16) vs
+  Directo (C18–C20c) en editorial: Directo es 6–18× más barato a igual calidad, pero perdió cuatro protecciones.
+  `kuraka-close` las exige ahora en Directo, cada una con su dispensa del usuario:
+  - Pruebas de aceptación en rojo y BLOQUEADAS antes del código (`kuraka-testlock lock`; ningún ciclo Directo lo
+    hizo): `--sin-pruebas-bloqueadas`.
+  - `e2e-tester` cuando el cambio toca pantallas (5 de 8 aceptaciones Directo fueron "delegadas"): `--sin-e2e`.
+  - `architect-reviewer` sobre el REQ antes del código si el ciclo es L o trae migración: `--sin-diseno`.
+  - Tamaño: el REQ estima `## Tamaño estimado`; `kuraka-gates` mide las líneas del ciclo en cada corrida
+    (`lineas_ciclo`) y avisa `✂ alcance` sobre `workflow.max_lineas_ciclo` (2000). C20/C20b: 4.700 líneas.
+
 - **Tras C20c (editorial, 2026-11-30): el ciclo quedó 86 min parado esperando una suite que nunca arrancó.**
   - `kuraka-gates`: una suite que el proyecto rechaza por equipo ocupado (exit 75 / `OCUPADO`) se reintenta hasta
     `workflow.busy_wait` s (600) y, si sigue ocupada, queda `busy` — ni rojo ni verde. La sesión había armado su

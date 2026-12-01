@@ -203,7 +203,8 @@ def test_ronda_skill_is_claude_only_and_carries_its_rules():
 def test_directo_skill_uses_the_scripts_instead_of_self_reported_steps():
     body = (VAULT / "skills" / "kuraka-directo.md").read_text(encoding="utf-8")
     for needle in ("kuraka-oficio.py", "kuraka-gates.py", "kuraka-prcheck.py", "e2e-tester",
-                   "Concurrency is designed once", "/kuraka-ronda"):
+                   "Concurrency is designed once", "/kuraka-ronda", "kuraka-testlock.py\" lock",
+                   "architect-reviewer", "Tamaño estimado", "--sin-e2e"):
         assert needle in body, needle
     assert '"gates": [{"cmd"' not in body      # the model no longer types its own gate results
 
@@ -418,7 +419,7 @@ def test_a_busy_machine_is_waited_for_and_never_recorded_as_a_pass(tmp_path):
     close = run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup", "--sin-aceptacion", "prueba")
     assert close.returncode == 1 and "✗ Directo: frontend.test_cmd no corrió (equipo ocupado)" in close.stdout
     close = run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup", "--sin-aceptacion", "prueba",
-                "--sin-gates-verdes", "la corrí aparte")
+                "--sin-gates-verdes", "la corrí aparte", "--sin-pruebas-bloqueadas", "prueba")
     assert "⚠ Directo: frontend.test_cmd" in close.stdout and "aceptado: la corrí aparte" in close.stdout
     assert "✗ Directo" not in close.stdout, close.stdout
 
@@ -437,3 +438,81 @@ def test_solo_one_suite_keeps_the_others_from_the_last_record_over_the_same_code
     assert [g["gate"] for g in rec["gates"]] == ["backend.test_cmd", "frontend.test_cmd"]
     assert rec["gates"][0].get("kept_from") and "conservados" in r.stdout
     assert run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "nada").returncode == 2
+
+
+def _directo_cycle(tmp_path: Path, size: str = "M") -> Path:
+    """A git project with a Directo cycle opened at a baseline commit."""
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "kuraka.config.yaml").write_text(
+        "project:\n  name: app\nstack:\n  backend:\n    lint_cmd: \"" + PY + " -c pass\"\n"
+        "architecture:\n  paths:\n    frontend_root: web/\n    migrations_root: api/migrations/\n"
+        "    docs_process_root: docs/process/\n")
+    (root / "README").write_text("x\n")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    head = git(root, "rev-parse", "HEAD").strip()
+    d = root / "docs" / "process"
+    for sub in ("checkpoints", "agent-retrospectives", "reviews"):
+        (d / sub).mkdir(parents=True)
+    (d / "checkpoints" / "PREFLIGHT-REQ-1.json").write_text(json.dumps(
+        {"started_at": "2099-01-01T00:00:00+00:00", "mode": "directo", "size": size, "baseline_git_head": head}))
+    (d / "agent-retrospectives" / "RETRO-REQ-1.md").write_text("# r\n\n## Confidence: HIGH\n")
+    (root / ".claude" / "directo").mkdir(parents=True)
+    (root / ".claude" / "directo" / "REQ-1.json").write_text('{"mode": "directo", "cycle_id": "REQ-1", "status": "closed"}')
+    return root
+
+
+def _close_directo(root: Path, *extra: str):
+    return run("kuraka-close.py", str(root), "--req", "REQ-1", "--no-backup", "--sin-aceptacion", "prueba", *extra)
+
+
+def test_directo_closes_only_with_acceptance_tests_locked_before_the_code(tmp_path):
+    """The delegated cycle locked its acceptance tests (3.95); no Directo cycle did after C16."""
+    root = _directo_cycle(tmp_path)
+    r = _close_directo(root)
+    assert r.returncode == 1 and "sin pruebas de aceptación bloqueadas" in r.stdout, r.stdout
+    assert "aceptado: sin escenarios" in _close_directo(root, "--sin-pruebas-bloqueadas", "sin escenarios").stdout
+    (root / "tests").mkdir()
+    (root / "tests" / "test_acc.py").write_text("def test_a():\n    assert False\n")
+    assert run("kuraka-testlock.py", "lock", str(root), "--req", "REQ-1", "tests/test_acc.py").returncode == 0
+    r = _close_directo(root)
+    assert r.returncode == 0 and "pruebas de aceptación bloqueadas antes del código" in r.stdout, r.stdout
+
+
+def test_directo_screens_need_the_e2e_tester_and_a_big_or_migrating_cycle_a_design_review(tmp_path):
+    root = _directo_cycle(tmp_path, size="L")
+    (root / "docs/process/checkpoints/TESTLOCK-REQ-1.json").write_text('{"req": "REQ-1", "files": {}, "unlocks": []}')
+    (root / "web" / "src").mkdir(parents=True)
+    (root / "web" / "src" / "Page.tsx").write_text("export const P = 1\n")
+    (root / "web" / "src" / "Page.test.tsx").write_text("test\n")
+    r = _close_directo(root)
+    assert r.returncode == 1 and "Page.tsx" in r.stdout and "e2e-tester no recorrió" in r.stdout, r.stdout
+    assert "Page.test.tsx" not in r.stdout
+    assert "tamaño L sin revisión de diseño" in r.stdout
+    for agent in ("e2e-tester", "architect-reviewer"):
+        (root / "docs/process/reviews" / f"REQ-1-{agent}.md").write_text("# ok\n")
+    r = _close_directo(root)
+    assert r.returncode == 0 and "pantallas recorridas" in r.stdout and "diseño revisado" in r.stdout, r.stdout
+    # an M cycle with a migration needs the design review too
+    (tmp_path / "b").mkdir()
+    root2 = _directo_cycle(tmp_path / "b", size="M")
+    (root2 / "docs/process/checkpoints/TESTLOCK-REQ-1.json").write_text('{"req": "REQ-1", "files": {}, "unlocks": []}')
+    (root2 / "api" / "migrations").mkdir(parents=True)
+    (root2 / "api" / "migrations" / "0002_x.py").write_text("x = 1\n")
+    r = _close_directo(root2)
+    assert r.returncode == 1 and "migración (api/migrations/0002_x.py)" in r.stdout, r.stdout
+
+
+def test_gates_measure_the_cycle_size_and_say_when_to_cut(tmp_path):
+    root = _directo_cycle(tmp_path)
+    (root / "api").mkdir()
+    (root / "api" / "big.py").write_text("x = 1\n" * 2100)
+    (root / "docs/process/huge.md").write_text("y\n" * 5000)        # process docs do not count
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "lint_cmd")
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert rec["lineas_ciclo"] == 2100 and "✂  alcance" in r.stdout, r.stdout
+    (root / "api" / "big.py").write_text("x = 1\n" * 10)
+    r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "lint_cmd")
+    assert "📏 tamaño del ciclo: 10 líneas" in r.stdout, r.stdout
