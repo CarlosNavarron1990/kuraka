@@ -334,7 +334,17 @@ def merge_claude_hook_settings(platform_dir: Path):
     changed = False
     for event, entries in desired.items():
         current = hooks.get(event, [])
-        kept = [e for e in current if not _is_kuraka(e)]
+        # Per HOOK, not per group: a project hook wired in the same matcher group
+        # as a Kuraka one (editorial's block_rewriters beside gate_integrity under
+        # "Bash") was dropped with the whole group on every mount.
+        kept = []
+        for e in current:
+            if not _is_kuraka(e):
+                kept.append(e)
+                continue
+            own = [h for h in e.get("hooks", []) if isinstance(h, dict) and ".claude/hooks/" not in h.get("command", "")]
+            if own:
+                kept.append({**e, "hooks": own})
         new = kept + entries
         if new != current:
             hooks[event] = new

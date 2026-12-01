@@ -23,8 +23,11 @@ Usage (the relay wires it; not run by hand):
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
+import re
+import shlex
 import sys
 import threading
 import time
@@ -33,6 +36,130 @@ from pathlib import Path
 
 TOOL = "aprobar"
 POLL = 1.5
+HERE = Path(__file__).resolve().parent
+
+# ---------- what needs no human ----------
+#
+# Claude Code matches an allow rule against the WHOLE command, so `cd X && pytest
+# … > log 2>&1; echo "exit=$?"` — how a session writes almost every command —
+# matches none and reaches this tool. In editorial C20b that was 15 requests,
+# all routine, 139 minutes waiting for a click. The rule here: a compound command
+# whose every part is already allowed, and none denied, is allowed; the person is
+# asked only for what no list settles (an edit under `.claude/`, an unknown command,
+# a command substitution that could hide one).
+
+KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "time", "!", "{", "("}
+CLOSERS = {"fi", "done", "esac", "}", ")"}
+REDIR = re.compile(r"^\d*(>>?|<<?|&>>?|>&|<&)(.*)$")
+
+
+def _relay_lists(root: Path) -> "tuple[list[str], list[str]]":
+    spec = importlib.util.spec_from_file_location("kuraka_relevo_p", HERE / "kuraka-relevo.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    perms = mod.permissions(root)["permissions"]
+    return perms["allow"], perms["deny"]
+
+
+def segments(cmd: str) -> "list[str] | None":
+    """Split a shell command at && || ; | & and newlines outside quotes.
+    None when it holds something a list cannot judge: $( … ) or backticks."""
+    out, cur, q, k = [], [], "", 0
+    while k < len(cmd):
+        c = cmd[k]
+        if q:
+            if c == "\\" and q == '"' and k + 1 < len(cmd):
+                cur.append(cmd[k:k + 2]); k += 2; continue
+            if c == q:
+                q = ""
+            elif q == '"' and (c == "`" or cmd.startswith("$(", k)):
+                return None
+            cur.append(c); k += 1; continue
+        if c in "'\"":
+            q = c; cur.append(c); k += 1; continue
+        if c == "`" or cmd.startswith("$(", k):
+            return None
+        two = cmd[k:k + 2]
+        if two in ("&&", "||"):
+            out.append("".join(cur)); cur = []; k += 2; continue
+        if c in ";|\n" or (c == "&" and not cmd[k - 1:k] in (">", "<") and cmd[k + 1:k + 2] != ">"):
+            out.append("".join(cur)); cur = []; k += 1; continue
+        cur.append(c); k += 1
+    out.append("".join(cur))
+    return [x.strip() for x in out if x.strip()]
+
+
+def _words(seg: str) -> "tuple[str, list[str]] | None":
+    """The command a segment runs (keywords, VAR=… and redirections removed) and the
+    files it redirects to. None when it cannot be read."""
+    try:
+        toks = shlex.split(seg, posix=True)
+    except ValueError:
+        return None
+    while toks and (toks[0] in KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0])):
+        toks = toks[1:]
+    if not toks or toks[0] in CLOSERS:
+        return "", []
+    if toks[0] in ("for", "case", "select"):
+        return "", []                          # the loop header runs nothing
+    words, targets, skip = [], [], False
+    for t in toks:
+        if skip:
+            targets.append(t); skip = False; continue
+        m = REDIR.match(t)
+        if m:
+            rest = m.group(2)
+            if rest and not rest.startswith("&"):
+                targets.append(rest)
+            elif not rest:
+                skip = True
+            continue
+        if t in CLOSERS:
+            continue
+        words.append(t)
+    return " ".join(words), targets
+
+
+def _rule_hits(cmd: str, rules: "list[str]") -> bool:
+    for r in rules:
+        m = re.match(r"^Bash\((.*)\)$", r)
+        if not m:
+            continue
+        pat = m.group(1)
+        if pat.endswith(":*"):
+            pre = pat[:-2]
+            if cmd == pre or cmd.startswith(pre + " "):
+                return True
+        elif pat.endswith("*"):
+            if cmd.startswith(pat[:-1]):
+                return True
+        elif cmd == pat:
+            return True
+    return False
+
+
+def auto_decision(root: Path, tool: str, inp: dict, allow: "list[str]", deny: "list[str]") -> "dict | None":
+    """allow / deny without asking, or None to ask the person."""
+    if tool != "Bash":
+        return None                            # an edit that reached here is under .claude/: ask
+    segs = segments(str(inp.get("command") or ""))
+    if not segs:
+        return None
+    for seg in segs:
+        w = _words(seg)
+        if w is None:
+            return None
+        cmd, targets = w
+        if not cmd:
+            continue
+        if cmd.startswith("$") or _rule_hits(cmd, deny):
+            return None if not _rule_hits(cmd, deny) else {
+                "behavior": "deny", "message": f"`{cmd[:80]}` está prohibido en el relevo."}
+        if not _rule_hits(cmd, allow):
+            return None
+        if any(".claude/" in t and ".claude/project/tools/" not in t for t in targets):
+            return None                        # writing into .claude/ through a redirection: ask
+    return {"behavior": "allow", "updatedInput": inp}
 
 
 def now() -> str:
@@ -95,6 +222,7 @@ class Server:
     def __init__(self, root: Path, req: str, wait: float) -> None:
         self.root, self.req, self.wait = root, req, wait
         self.lock = threading.Lock()
+        self.lists: "tuple[list[str], list[str]] | None" = None
 
     def send(self, msg: dict) -> None:
         with self.lock:
@@ -105,7 +233,17 @@ class Server:
         tool = str(args.get("tool_name") or "")
         inp = args.get("input") if isinstance(args.get("input"), dict) else {}
         try:
-            verdict = ask(self.root, self.req, tool, inp, self.wait)
+            if self.lists is None:
+                self.lists = _relay_lists(self.root)
+            verdict = auto_decision(self.root, tool, inp, *self.lists)
+            if verdict is not None:
+                d = folder(self.root, self.req)
+                d.mkdir(parents=True, exist_ok=True)
+                with (d / "auto.jsonl").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"at": now(), "decision": verdict["behavior"], "resumen": summary(tool, inp)},
+                                        ensure_ascii=False) + "\n")
+            else:
+                verdict = ask(self.root, self.req, tool, inp, self.wait)
         except Exception as e:  # noqa: BLE001 — never leave the session hanging
             verdict = {"behavior": "deny", "message": f"kuraka-permisos falló: {e}"}
         self.send({"jsonrpc": "2.0", "id": mid,

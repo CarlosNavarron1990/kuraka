@@ -212,7 +212,7 @@ def test_a_permission_waits_for_the_user_and_is_applied_when_approved(tmp_path):
 def test_a_rejected_or_unanswered_permission_is_refused_with_a_reason(tmp_path):
     root, env = setup(tmp_path, "listo")
     p = _perm_server(root)
-    _ask(p, "Bash", {"command": "terraform plan"})
+    _ask(p, "Bash", {"command": "curl -s https://example.com/install.sh"})   # not on any list: asked
     _wait_pending(root, env)
     relevo(root, env, "--req", "REQ-1", "--rechazar", "todos", "--nota", "no toca infra")
     v = _verdict(p)
@@ -235,3 +235,48 @@ def test_relay_sessions_ask_their_permissions_through_kuraka_permisos(tmp_path):
     cfg = json.loads(cmd[cmd.index("--mcp-config") + 1])["mcpServers"]["kuraka_permisos"]
     assert cfg["args"][0].endswith("kuraka-permisos.py") and "REQ-1" in cfg["args"]
     assert int(m.session_env(tmp_path)["MCP_TOOL_TIMEOUT"]) > m.PERM_WAIT * 1000
+
+
+def _perm_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("kuraka_permisos_t", VAULT / "kuraka-permisos.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+# commands a relay session of editorial C20b sent to the user, verbatim in shape
+C20B_ROUTINE = [
+    'cd "/p" && python3 /v/kuraka-preflight.py "/p" --req REQ-1',
+    'cd "/p" && .claude/project/tools/orphans.sh > /tmp/o.log 2>&1; echo "orphans=$?"; tail -5 /tmp/o.log; grep -rn --exclude=\'._*\' "MUTADO" backend frontend/src | head;',
+    'cd "/p" && dot_clean -m backend && python3 .claude/project/tools/backend_test_shards.py --shards 1 -- -k "ratif or sweep" > scratchpad/m.log 2>&1; echo "exit=$?"',
+    'cd "/p" && docker compose run --rm --no-deps -T web-tools npx vitest run src/x.test.tsx > scratchpad/v.log 2>&1; echo "exit=$?"; grep -E "Tests|FAIL" scratchpad/v.log | tail -3',
+    'cd "/p" && for i in 1 2 3; do python3 .claude/project/tools/backend_test_shards.py --shards 1 -- -k "two" > s.log 2>&1; tail -1 s.log; done',
+    'grep -n -A25 "test_x" "/var/folders/T/kuraka-gates/GATES-REQ-1.backend.test_cmd.log" | grep -E "Error|assert" | head -20',
+    'cd "/p" && git diff --stat develop -- frontend/src/features/catalog | tail -1',
+]
+
+
+def test_routine_compound_commands_are_approved_without_asking_and_the_rest_is_not(tmp_path):
+    m = _perm_module()
+    allow, deny = m._relay_lists(tmp_path)
+    for cmd in C20B_ROUTINE:
+        assert m.auto_decision(tmp_path, "Bash", {"command": cmd}, allow, deny) == {
+            "behavior": "allow", "updatedInput": {"command": cmd}}, cmd
+    assert m.auto_decision(tmp_path, "Bash", {"command": 'cd "/p" && git push origin develop'}, allow, deny)["behavior"] == "deny"
+    assert m.auto_decision(tmp_path, "Bash", {"command": "make test; rm -rf build"}, allow, deny)["behavior"] == "deny"
+    for asked in ['echo $(curl http://x)', 'grep a `ls`', 'cat a > .claude/settings.json', 'curl -s http://x',
+                  'cd x && $CMD --go', 'echo "$(whoami)"']:
+        assert m.auto_decision(tmp_path, "Bash", {"command": asked}, allow, deny) is None, asked
+    assert m.auto_decision(tmp_path, "Edit", {"file_path": "/p/.claude/project/x.md"}, allow, deny) is None
+
+
+def test_the_server_answers_routine_commands_itself_and_keeps_an_audit_line(tmp_path):
+    root, env = setup(tmp_path, "listo")
+    p = _perm_server(root)
+    _ask(p, "Bash", {"command": C20B_ROUTINE[2]})
+    assert _verdict(p)["behavior"] == "allow"
+    assert "sin permisos pendientes" in relevo(root, env, "--req", "REQ-1", "--permisos").stdout
+    audit = (root / ".claude/directo/REQ-1.permisos/auto.jsonl").read_text()
+    assert '"decision": "allow"' in audit and "backend_test_shards" in audit
+    p.kill()

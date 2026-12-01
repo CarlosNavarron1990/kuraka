@@ -27,6 +27,17 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Tras el diagnóstico de C20b (editorial, 2026-11-30).**
+  - `kuraka-permisos`: un comando compuesto (`cd … && pytest … > log 2>&1; echo "exit=$?"`) cuyas partes ya están
+    todas en la lista del relevo se aprueba solo, con una línea en `auto.jsonl`; lo prohibido se rechaza; se pregunta
+    solo lo que ninguna lista resuelve (edición en `.claude/`, comando desconocido, `$( )`, redirección a `.claude/`).
+    Los 15 pedidos de C20b (139 min de espera) habrían sido 0; de sus 438 comandos Bash, 388 pasan solos.
+  - `e2e-tester` fuera del relevo: sus subagentes no tienen Bash sin supervisión (C20b: 0 de 5 escenarios, LOW). El
+    relevo deja `## Para recorrer con pantalla` y la sesión interactiva lo lanza tras `listo`.
+  - `kuraka-mount`: la fusión de hooks decide hook por hook. Un hook del proyecto en el mismo grupo que uno de Kuraka
+    (`block_rewriters` junto a `gate_integrity` bajo `Bash`; `handback_guard` en `SubagentStop`) se borraba en cada
+    montaje.
+
 - **Permisos del relevo aprobados por el usuario (`kuraka-permisos.py`).** Lo que las listas del relevo no resuelven
   ya no se rechaza: la sesión `claude -p` usa `--permission-prompt-tool` con un servidor MCP del vault que deja el
   pedido en `.claude/directo/<REQ>.permisos/` y espera la respuesta (30 min; sin respuesta, rechazo con motivo y el

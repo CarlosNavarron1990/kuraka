@@ -304,7 +304,9 @@ with Aprobar / Rechazar, and `kuraka-relevo.py <project-root> --req <REQ>
 words>"` — only on their words, never on your own judgement. When it ends, read the REQ's `## Estado` and act on
 the result:
 - `listo` → apply what the relay left under `## Para aplicar al cerrar` (edits
-  to `.claude/` it could not make; no question to the user), then §5 here.
+  to `.claude/` it could not make; no question to the user); if the change has
+  screens, launch `e2e-tester` HERE on the scenarios under `## Para recorrer con
+  pantalla` (the relay cannot: see below) and persist its report; then §5.
 - `usuario` → ask the pending questions (they are in the output and in the
   REQ) in ONE `AskUserQuestion`, write the answers verbatim in the REQ, and
   launch the relay again.
@@ -343,6 +345,13 @@ python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ> --marcar <
   `--pre-revision`) are green: what is left is §5, which needs the user.
 
 No commit, push or close happens in a relay session.
+
+**No `e2e-tester` in a relay session.** Its subagents get no Bash there —
+nothing can approve their commands (editorial C20b: the walk ran 0 of 5
+scenarios and reported LOW, while the review looked complete). Launch the code,
+security and migration reviewers as usual; for the screens, list the scenarios
+to walk under `## Para recorrer con pantalla` in the REQ and say in the
+`listo` note that the walk is pending. The interactive session runs it.
 
 ## 5. The user validates
 

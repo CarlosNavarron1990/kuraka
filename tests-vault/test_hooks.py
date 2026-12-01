@@ -242,6 +242,23 @@ def test_settings_merge_preserves_user_hooks_and_is_idempotent(tmp_path):
     assert mount.merge_claude_hook_settings(pdir) is False  # idempotent
 
 
+def test_settings_merge_keeps_a_project_hook_that_shares_a_group_with_a_kuraka_one(tmp_path):
+    """editorial: block_rewriters sat beside gate_integrity under "Bash" and every mount dropped it."""
+    pdir = tmp_path / ".claude"; pdir.mkdir()
+    own = {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/project/tools/block_rewriters.py"'}
+    mixed = {"matcher": "Bash", "hooks": [
+        {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/gate_integrity.py"'}, own]}
+    guard = {"hooks": [{"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/project/tools/handback_guard.py"'},
+                       {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/telemetry_append.py"'}]}
+    (pdir / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [mixed], "SubagentStop": [guard]}}))
+    mount.merge_claude_hook_settings(pdir)
+    merged = json.loads((pdir / "settings.json").read_text())
+    cmds = lambda ev: [h["command"] for e in merged["hooks"][ev] for h in e["hooks"]]
+    assert own["command"] in cmds("PreToolUse") and any("handback_guard" in c for c in cmds("SubagentStop"))
+    assert sum("gate_integrity" in c for c in cmds("PreToolUse")) == 1        # Kuraka's own: once, not twice
+    assert mount.merge_claude_hook_settings(pdir) is False                     # and stable on the next mount
+
+
 def test_settings_merge_refuses_corrupt_settings(tmp_path):
     pdir = tmp_path / ".claude"; pdir.mkdir()
     (pdir / "settings.json").write_text("{not json", encoding="utf-8")
