@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-11-30T20:00:00Z')
 const FILES: Record<string, string> = {
   './kuraka.config.yaml': 'architecture:\n  paths:\n    docs_process_root: docs/process/\n',
   [`./.claude/directo/${REQ}.json`]: JSON.stringify({ mode: 'directo', cycle_id: REQ, status: 'active', objective: 'Traslados' }),
-  [`./.claude/directo/${REQ}.relevo.jsonl`]: JSON.stringify({ n: 1, seconds: 3720, cost_usd: 4.2, siguiente: 'continuar', motivo: 'falta la capa 4' }) + '\n',
+  [`./.claude/directo/${REQ}.relevo.jsonl`]: JSON.stringify({ n: 1, at: '2026-11-30T18:45:00Z', seconds: 3720, cost_usd: 4.2, siguiente: 'continuar', motivo: 'falta la capa 4' }) + '\n',
   [`./docs/process/checkpoints/PREFLIGHT-${REQ}.json`]: JSON.stringify({ size: 'L', started_at: '2026-11-30T17:22:00Z' }),
   [`./docs/process/checkpoints/GATES-${REQ}.json`]: JSON.stringify({
     green: true, partial: true, ran_at: '2026-11-30T19:40:00Z', lecciones_tardias: ['LL-011-registros.md'],
@@ -17,14 +17,15 @@ const FILES: Record<string, string> = {
   }),
   [`./docs/process/${REQ}.md`]: `# ${REQ}\n## Estado\nSesión 2 en la capa 4.\n## Pendiente del usuario\n- ¿El colegio de destino ve el historial de salud?\n`,
   [`./docs/process/reviews/${REQ}-code-reviewer.md`]: '# Code Review\n**Verdict:** CHANGES_REQUIRED\n',
-  [`./docs/process/reviews/${REQ}-migration-reviewer.md`]: '# Migration\nVerdict: APPROVED\n',
+  [`./docs/process/reviews/${REQ}-migration-reviewer.md`]: '# Migration\n**Verdict:** APPROVED_WITH_NOTES (conditional on a roundtrip)\n## Confidence\nMEDIUM. ok\n',
+  [`./docs/process/reviews/${REQ}-e2e-tester.md`]: '# e2e\n> El recorrido no corrió.\n> ## Confidence: LOW\n',
   './.claude/project/lessons-learned/USO.json': JSON.stringify({ lecciones: { 'LL-011-registros.md': { entregas: [REQ] } } }),
 }
 const PERM = { id: '153137-277', req: REQ, estado: 'pendiente', herramienta: 'Edit',
   resumen: 'Edit /x/.claude/project/conventions/api-design.md', detalle: '- C20a\n+ C20a\nC20b: +10 rutas', pedido_en: '2026-11-30T19:59:00Z' }
 const DIRS: Record<string, string[]> = {
   './.claude/directo': [`${REQ}.json`, `${REQ}.relevo.jsonl`, `${REQ}.relevo.lock`, `${REQ}.owner`],
-  './docs/process/reviews': [`${REQ}-code-reviewer.md`, `${REQ}-migration-reviewer.md`],
+  './docs/process/reviews': [`${REQ}-code-reviewer.md`, `${REQ}-migration-reviewer.md`, `${REQ}-e2e-tester.md`],
 }
 
 // el motor resuelve las rutas contra la carpeta de la sesión
@@ -65,6 +66,16 @@ test('el panel muestra el relevo, los gates, la revisión y lo que te necesita',
   expect((await ui.find({ type: 'Text', text: /diferida/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /LL-011/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /code-reviewer/ }))).toBeTruthy()
+  // C20b: «APPROVED_WITH_NOTES» y un informe con solo «Confidence: LOW» se leían como «—»
+  expect((await ui.find({ type: 'Text', text: /aprobado con notas/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /confianza baja/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /pidió cambios/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /registro del ciclo/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /abrió el ciclo/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /siguió en otra: falta la capa 4/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /LECCIONES · 1/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /EL RELEVO TRABAJA/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /● VOS/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /PARA VOS · EL RELEVO SIGUE/ }))).toBeTruthy()
   await ui.unmount()
 })

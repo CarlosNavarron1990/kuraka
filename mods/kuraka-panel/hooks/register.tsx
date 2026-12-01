@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { GateRow, PermRow, RelayRow, ReviewRow, Snap } from '../types'
+import type { GateRow, LogRow, PermRow, RelayRow, ReviewRow, Snap } from '../types'
 
 // Mapa del ciclo Kuraka Directo. Solo LEE lo que los scripts de Kuraka ya
 // escriben (declaración, PREFLIGHT, GATES, historial del relevo, REQ, reviews,
@@ -13,7 +13,7 @@ const SP = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const MASCOT = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  ']
 const CUT = 300_000
 
-const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-2' })
+const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-3' })
 const frameAtom = atom({ plugin: 'kuraka-panel', key: 'frame' } as const, 0)
 
 // ---------- lectura ----------
@@ -84,6 +84,35 @@ async function orphanSession($: E, root: string, now: number): Promise<string> {
   return m ? `/${m[1]} ${m[2] ?? ''}`.trim() : ''
 }
 
+// Cuánto suele durar un ciclo en este proyecto: de su preflight a la aceptación,
+// mediana de los tres últimos. Se calcula una vez por sesión.
+async function typicalCycle($: E, docs: string, req: string): Promise<number> {
+  if (mem.typical[docs] !== undefined) return mem.typical[docs] ?? 0
+  const runs: { start: number; min: number }[] = []
+  try {
+    for (const e of await $.fs.list(`${docs}/checkpoints`)) {
+      const m = e.name.match(/^PREFLIGHT-(REQ-.*)\.json$/)
+      if (!m || m[1] === req) continue
+      const pre = await json($, `${docs}/checkpoints/${e.name}`)
+      const ok = (await jsonl($, `${docs}/ajustes/AJUSTES-${m[1]}.jsonl`)).find(x => x.ev === 'aceptar')
+      const a = Date.parse(String(pre?.started_at || '')), b = Date.parse(String(ok?.ts || ''))
+      if (Number.isFinite(a) && Number.isFinite(b) && b > a) runs.push({ start: a, min: Math.round((b - a) / 60000) })
+    }
+  } catch { /* sin historia */ }
+  const last = runs.sort((x, y) => y.start - x.start).slice(0, 3).map(r => r.min).sort((x, y) => x - y)
+  mem.typical[docs] = last.length ? last[Math.floor(last.length / 2)] ?? 0 : 0
+  return mem.typical[docs] ?? 0
+}
+
+// El veredicto como lo escribe cada revisor (`**Verdict:** APPROVED_WITH_NOTES (…)`)
+// y su confianza (`## Confidence: LOW` o en la línea siguiente).
+function verdictOf(body: string): { verdict: string; conf: string } {
+  const v = body.match(/Verdict:?\**:?\s*\**\s*([A-Z][A-Z_]{3,})/i)?.[1]
+    ?? body.match(/\b(APPROVED_WITH_NOTES|APPROVED|CHANGES_REQUIRED|REJECTED|BLOCKED|PARTIAL|PARCIAL)(?![A-Za-z])/)?.[1] ?? ''
+  const c = body.match(/Confidence:?\**\s*(?:\n\s*)?(HIGH|MEDIUM|LOW)\b/i)?.[1] ?? ''
+  return { verdict: v.toUpperCase(), conf: c.toUpperCase() }
+}
+
 async function snapshot($: E, root: string): Promise<Snap | null> {
   const dir = `${root}/.claude/directo`
   let entries: { name: string; mtimeMs: number }[] = []
@@ -134,7 +163,8 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   const mainSid = sessions.find(x => !relaySids.has(x)) || ''
   const lastAt = Date.parse(String(hist[hist.length - 1]?.at || ''))
   if (relayRunning && Number.isFinite(lastAt)) relaySince = Math.max(relaySince, lastAt)
-  const relay: RelayRow[] = await Promise.all(hist.map(async (h, k) => ({ n: Number(h.n) || k + 1,
+  // numeradas en orden: un relevo relanzado vuelve a contar desde 1
+  const relay: RelayRow[] = await Promise.all(hist.map(async (h, k) => ({ n: k + 1,
     minutes: Math.round((Number(h.seconds) || 0) / 60), cost: typeof h.cost_usd === 'number' ? h.cost_usd : null,
     next: String(h.siguiente || ''), motivo: String(h.motivo || ''), ctx: await ctxOf(String(h.session || ''), true) })))
   let relayCtx = 0
@@ -160,15 +190,15 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   try {
     for (const e of await $.fs.list(`${docs}/reviews`)) {
       if (!e.name.startsWith(`${req}-`) || !e.name.endsWith('.md') || e.name.startsWith('._')) continue
-      const body = (await text($, `${docs}/reviews/${e.name}`)).slice(0, 6000)
-      const v = body.match(/\b(APPROVED|CHANGES_REQUIRED|REJECTED|BLOCKED|PARCIAL|PARTIAL)\b/i)?.[1]?.toUpperCase() || '—'
-      reviews.push({ agent: e.name.slice(req.length + 1, -3), verdict: v })
+      const body = (await text($, `${docs}/reviews/${e.name}`)).slice(0, 60_000)
+      reviews.push({ agent: e.name.slice(req.length + 1, -3), ...verdictOf(body), at: e.mtimeMs })
     }
   } catch { /* sin reviews todavía */ }
 
   const uso = (await json($, `${root}/.claude/project/lessons-learned/USO.json`)) || { lecciones: {} }
   const les = Object.entries(uso.lecciones || {}) as [string, any][]
-  const lessons = les.filter(([, v]) => (v?.entregas || []).includes(req)).length
+  const lessonList = les.filter(([, v]) => (v?.entregas || []).includes(req)).map(([k]) => k.replace(/\.md$/, ''))
+  const lessons = lessonList.length
   const sirvio = les.filter(([, v]) => (v?.sirvio || []).includes(req)).map(([k]) => k.slice(0, 6))
 
   const aj = await jsonl($, `${docs}/ajustes/AJUSTES-${req}.jsonl`)
@@ -176,6 +206,7 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   // permisos que una sesión del relevo espera (kuraka-permisos.py)
   const permDir = `${dir}/${req}.permisos`
   const permisos: PermRow[] = []
+  const answered: { at: string; estado: string; resumen: string; pedido: string }[] = []
   try {
     const names = (await $.fs.list(permDir)).map(e => e.name)
     for (const n of names) {
@@ -183,9 +214,38 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
       const r = await json($, `${permDir}/${n}`)
       if (r?.estado === 'pendiente' && !names.includes(`${r.id}.respuesta.json`)) {
         permisos.push({ id: String(r.id), resumen: String(r.resumen || ''), detalle: String(r.detalle || ''), at: String(r.pedido_en || '') })
+      } else if (r?.respondido_en) {
+        answered.push({ at: String(r.respondido_en), estado: String(r.estado), resumen: String(r.resumen || ''), pedido: String(r.pedido_en || '') })
       }
     }
   } catch { /* sin pedidos */ }
+
+  // el registro del ciclo, armado con las horas que ya están en sus archivos
+  const ev: LogRow[] = []
+  const push = (iso: string | number, who: string, what: string, tone: string) => {
+    const t = typeof iso === 'number' ? iso : Date.parse(iso)
+    if (Number.isFinite(t) && t > 0) ev.push({ t, who, what, tone })
+  }
+  push(String(pre.started_at || ''), 'tu sesión', 'abrió el ciclo (preflight)', '')
+  hist.forEach((h, k) => push(String(h.at || ''), `relevo s${k + 1}`,
+    `${h.siguiente === 'continuar' ? '✂ siguió en otra' : h.siguiente === 'usuario' ? '⏸ te pidió algo' : h.siguiente === 'listo' ? '✓ listo' : h.siguiente}: ${h.motivo || ''}`,
+    h.siguiente === 'usuario' ? 'bad' : h.siguiente === 'listo' ? 'ok' : ''))
+  if (relayRunning) push(relaySince, 'relevo', 'sesión en curso', '')
+  answered.forEach(a => {
+    push(a.pedido, 'relevo', `pidió permiso: ${a.resumen.replace(/^Bash: /, '').slice(0, 60)}`, 'warn')
+    push(a.at, a.estado === 'vencido' ? 'nadie' : 'vos', a.estado === 'aprobado' ? 'aprobaste el permiso' : a.estado === 'vencido' ? 'el permiso venció' : 'rechazaste el permiso', a.estado === 'aprobado' ? 'ok' : 'warn')
+  })
+  permisos.forEach(p => push(p.at, 'relevo', `espera tu permiso: ${p.resumen.replace(/^Bash: /, '').slice(0, 60)}`, 'bad'))
+  if (g?.ran_at) push(String(g.ran_at), 'gates', g.green ? (g.partial ? 'rápidos en verde · suite pendiente' : 'todo en verde') : 'en rojo', g.green ? (g.partial ? 'warn' : 'ok') : 'bad')
+  reviews.forEach(r => push(r.at, r.agent, `informe: ${(r.verdict || `confianza ${r.conf}`).toLowerCase().replace(/_/g, ' ')}`, r.verdict.startsWith('APPROVED') ? 'ok' : 'warn'))
+  aj.forEach(a => push(String(a.ts || ''), 'vos', a.ev === 'aceptar' ? `aceptaste${a.delegada ? ' (delegada)' : ''}` : `ajuste: ${String(a.texto || a.ev).slice(0, 60)}`, a.ev === 'aceptar' ? 'ok' : 'warn'))
+  ev.sort((a, b) => a.t - b.t)
+
+  const head = (await text($, `${root}/.git/HEAD`)).trim()
+  const branch = head.startsWith('ref: refs/heads/') ? head.slice(16) : head.slice(0, 8)
+  const touches = answered.filter(a => a.estado !== 'vencido').length + aj.length + hist.filter(h => h.siguiente === 'usuario').length
+  const costUsd = hist.reduce((acc, h) => acc + (typeof h.cost_usd === 'number' ? h.cost_usd : 0), 0)
+  const typical = await typicalCycle($, docs, req)
 
   return {
     root, req, status, objective: String(active?.d?.objective || ''),
@@ -194,6 +254,7 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
     pending, gates, gatesAt: String(g?.ran_at || ''), gatesGreen: g ? !!g.green : null, gatesPartial: !!g?.partial,
     late: (g?.lecciones_tardias || []).map((x: string) => x.slice(0, 6)), lessons, sirvio, reviews, estado,
     accepted: aj.some(x => x.ev === 'aceptar'), orphan, mainCtx, relayCtx, permisos, permDir,
+    events: ev.slice(-8), lessonList, branch, touches, costUsd, typical,
   }
 }
 
@@ -228,7 +289,7 @@ function ctxBar(k: number, n: number): { on: string; off: string; tick: boolean;
   return { on: '█'.repeat(f), off: '░'.repeat(cut - f), tick: true, tail: '░'.repeat(n - cut - 1), color }
 }
 
-const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', ctx: {} as Record<string, number> }
+const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
 
 // La raíz del proyecto: la carpeta con kuraka.config.yaml, subiendo desde donde
 // arrancó la sesión. Una ruta relativa no sirve: la sesión hace `cd backend/` y
@@ -386,16 +447,65 @@ export const register: Register = (on, options) => {
       )
     })
 
+    const hm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+    const started = Date.parse(s.startedAt)
+    const eta = s.typical && s.status === 'active' && Number.isFinite(started) ? started + s.typical * 60_000 : 0
+    const active = s.status === 'active' || s.status === 'abriendo'
+    const needsYou = s.permisos.length > 0 || s.handoffNext === 'usuario' || (s.pending.length > 0 && !s.relayRunning)
+    const lastYou = [...s.events].reverse().find(x => x.who === 'vos')
+    const pct = Math.round((s.relayRunning ? s.relayCtx : ctx) / 3000)
+    const TONE: Record<string, string> = { ok: 'success', warn: 'warning', bad: 'error' }
+    const Conn = ({ lit }: { lit: boolean }) => (
+      <Box flexDirection="row" justifyContent="center">
+        <Text color={lit ? 'text' : 'subtle'} dimColor={!lit}>{lit ? (f % 2 ? '┊' : '●') : '┊'}</Text>
+      </Box>
+    )
+
+    // revisores: los cuatro de siempre, con su informe si existe
+    const SLOTS: [string, string][] = [['code-reviewer', 'código'], ['security-reviewer', 'seguridad'],
+      ['migration-reviewer', 'migración'], ['e2e-tester', 'recorrido']]
+    const extra = s.reviews.filter(r => !SLOTS.some(([a]) => a === r.agent)).map(r => [r.agent, r.agent] as [string, string])
+    const cards = [...SLOTS, ...extra].map(([agent, name]) => {
+      const r = s.reviews.find(x => x.agent === agent)
+      const v = r?.verdict || ''
+      const st = !r ? (s.relayRunning && s.gatesPartial ? ['pendiente', 'subtle'] : ['sin informe', 'subtle'])
+        : v === 'APPROVED' ? ['✓ aprobado', 'success'] : v === 'APPROVED_WITH_NOTES' ? ['✓ aprobado con notas', 'success']
+        : v === 'CHANGES_REQUIRED' ? ['● pidió cambios', 'warning'] : v ? [`● ${v.toLowerCase().replace(/_/g, ' ')}`, 'warning']
+        : r.conf === 'LOW' ? ['● confianza baja', 'warning'] : ['● sin veredicto', 'warning']
+      return (
+        <Box key={agent} borderStyle="round" borderColor={r ? 'subtle' : 'subtle'} paddingX={1} flexDirection="column" width={23} flexShrink={0}>
+          {MASCOT.map(l => <Text key={`${agent}${l}`} color="#D97757" dimColor={!r}>{l}</Text>)}
+          <Text bold dimColor={!r}>{name}</Text>
+          <Text dimColor wrap="truncate-end">{agent}</Text>
+          <Text color={st[1]} wrap="truncate-end">{st[0]}</Text>
+          {r?.conf ? <Text dimColor>confianza {r.conf.toLowerCase()}</Text> : <Text dimColor> </Text>}
+        </Box>
+      )
+    })
+
+    const band = needsYou
+      ? { c: 'error', t: '⏸ TE NECESITA', d: s.permisos.length ? 'aprobá o rechazá el permiso de arriba' : 'respondé la pregunta de arriba' }
+      : s.status !== 'active' && s.status !== 'abriendo' ? { c: 'success', t: '■ CICLO CERRADO', d: s.accepted ? 'aceptado y respaldado en el vault' : 'cerrado' }
+      : s.handoffNext === 'listo' ? { c: 'success', t: '✔ LISTO PARA VALIDAR', d: 'gates en verde y revisión aplicada: recorré los escenarios' }
+      : s.relayRunning ? { c: 'text', t: `${SP[f % 10]} EL RELEVO TRABAJA · SESIÓN ${s.relay.length + 1}`, d: 'no necesitás hacer nada' }
+      : { c: 'text', t: '✻ TU SESIÓN TRABAJA EL CICLO', d: s.estado[0]?.replace(/[*`]/g, '').slice(0, 90) || '' }
+
     return (
-      <Box flexDirection="column" gap={1} paddingX={1}>
+      <Box flexDirection="column" paddingX={1}>
         <Box flexDirection="row" justifyContent="space-between">
           <Text bold>KURAKA · {short(s.req).toUpperCase()}</Text>
-          <Text dimColor>{s.size ? `tamaño ${s.size} · ` : ''}{mins(since(s.startedAt, now))}</Text>
+          <Text>
+            <Text color="success">■</Text><Text dimColor> bien  </Text><Text color="warning">■</Text><Text dimColor> atención  </Text>
+            <Text color="error">■</Text><Text dimColor> te necesita</Text>
+          </Text>
         </Box>
-        <Text color={COLOR[m]} bold inverse={m === 'bad'} wrap="truncate-end">{m === 'run' ? SP[f % 10] : '●'} {t}</Text>
+        <Box flexDirection="row" justifyContent="space-between" marginTop={1}>
+          <Text color={COLOR[m]} bold inverse={m === 'bad'} wrap="truncate-end">{m === 'run' ? SP[f % 10] : '●'} {t}</Text>
+          <Text dimColor>{eta ? `fin ~${hm(eta)} · ` : ''}{s.size ? `tamaño ${s.size} · ` : ''}{mins(since(s.startedAt, now))}</Text>
+        </Box>
 
         {s.permisos.length > 0 && (
-          <Box {...boxP} borderColor="error">
+          <Box {...boxP} borderColor="error" marginTop={1}>
             <Text bold color="error">⏸ EL RELEVO ESPERA TU PERMISO</Text>
             {s.permisos.map((p, k) => (
               <Box flexDirection="column" key={p.id} marginTop={k ? 1 : 0}>
@@ -421,22 +531,39 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        <Box {...boxP} borderColor={s.relayRunning ? 'subtle' : 'text'}>
-          <Box flexDirection="row" gap={2}>
-            <Box flexDirection="column">{MASCOT.map(l => <Text color="#D97757" key={l}>{l}</Text>)}</Box>
-            <Box flexDirection="column" flexShrink={1}>
-              <Text bold>✻ CLAUDE · TU SESIÓN</Text>
-              <Text dimColor={s.relayRunning}>{s.relayRunning ? 'esperando al relevo · sin gastar' : 'dirige · reparte · valida'}</Text>
-              <Box flexDirection="row" gap={1}>
-                <Bar k={ctx} />
-                <Text dimColor>{Math.round(ctx / 1000)}K · corte 300K</Text>
+        <Box flexDirection="row" gap={1} marginTop={1}>
+          <Box {...boxP} borderColor={needsYou ? 'error' : 'subtle'} width={30} flexShrink={0}>
+            <Text bold>● VOS</Text>
+            <Text>te necesitó <Text bold>{s.touches}</Text> {s.touches === 1 ? 'vez' : 'veces'}</Text>
+            <Text dimColor wrap="truncate-end">última: {lastYou ? `${hm(lastYou.t)} ${lastYou.what}` : '—'}</Text>
+            <Text color={needsYou ? 'error' : undefined} inverse={needsYou} dimColor={!needsYou}>
+              {needsYou ? ' ▸ decisión pendiente ' : ' sin decisiones pendientes'}
+            </Text>
+            <Text dimColor>no escribís código:</Text>
+            <Text dimColor>decidís y validás</Text>
+          </Box>
+          <Box {...boxP} borderColor={s.relayRunning || !active ? 'subtle' : 'text'} flexGrow={1}>
+            <Box flexDirection="row" gap={2}>
+              <Box flexDirection="column">{MASCOT.map(l => <Text color="#D97757" key={l}>{l}</Text>)}</Box>
+              <Box flexDirection="column" flexShrink={1}>
+                <Text bold>✻ CLAUDE · TU SESIÓN</Text>
+                <Text dimColor={s.relayRunning}>{s.relayRunning ? 'esperando al relevo · sin gastar' : 'dirige · reparte · valida'}</Text>
+                <Box flexDirection="row" gap={1}>
+                  <Bar k={ctx} />
+                  <Text dimColor>{Math.round(ctx / 1000)}K</Text>
+                </Box>
+                <Text dimColor>modo directo{s.size ? ` · tamaño ${s.size}` : ''}</Text>
               </Box>
             </Box>
           </Box>
         </Box>
 
+        <Conn lit={s.relayRunning} />
         <Box {...boxP} borderColor={s.relayRunning ? 'text' : 'subtle'}>
-          <Text bold>RELEVO · SESIONES <Text dimColor>· cada una con contexto limpio</Text></Text>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Text bold>RELEVO · SESIONES <Text dimColor>· cada una con contexto limpio</Text></Text>
+            <Text dimColor>{s.costUsd ? `US$ ${s.costUsd.toFixed(2)} estimado · cuota del plan` : ''}</Text>
+          </Box>
           {relayRows.length > 0 && (
             <Box flexDirection="row" gap={1}>
               <Cell w={9} dimColor> </Cell>
@@ -450,6 +577,7 @@ export const register: Register = (on, options) => {
           {lastMotivo && <Text dimColor wrap="truncate-end">última nota: {lastMotivo}</Text>}
         </Box>
 
+        <Conn lit={s.relayRunning && !s.gatesGreen} />
         <Box {...boxP} borderColor={s.gatesGreen === false ? 'error' : 'subtle'}>
           <Box flexDirection="row" justifyContent="space-between">
             <Text bold>GATES</Text>
@@ -457,43 +585,63 @@ export const register: Register = (on, options) => {
               {s.gatesGreen === null ? 'sin correr' : s.gatesGreen ? (s.gatesPartial ? 'rápidos en verde · suite pendiente' : 'verde') : 'rojo'}
             </Text>
           </Box>
-          {gateRows.length ? gateRows : <Text dimColor>todavía no corrieron</Text>}
-          <Text dimColor>
-            lecciones entregadas {s.lessons}{s.sirvio.length ? ` · sirvieron ${s.sirvio.join(' ')}` : ''}
-          </Text>
-          {s.late.length > 0 && <Text color="warning">📌 activadas por el código: {s.late.join(' ')}</Text>}
+          <Box flexDirection="row" gap={3}>
+            <Box flexDirection="column" flexGrow={1}>{gateRows.length ? gateRows : <Text dimColor>todavía no corrieron</Text>}</Box>
+            <Box flexDirection="column" width={30} flexShrink={0}>
+              <Text bold>LECCIONES · {s.lessons}</Text>
+              {s.late.map(l => <Text key={`late${l}`} color="warning" inverse> 📌 {l} activada por el código </Text>)}
+              {s.lessonList.filter(l => !s.late.some(x => l.startsWith(x))).slice(0, 5).map(l => (
+                <Text key={l} dimColor wrap="truncate-end">§ {l.replace(/^(LL-\d+)-/, '$1 ')}</Text>
+              ))}
+              {s.lessonList.length > 5 + s.late.length && <Text dimColor>… y {s.lessonList.length - 5 - s.late.length} más</Text>}
+              {s.sirvio.length > 0 && <Text color="success" wrap="wrap">sirvieron: {s.sirvio.join(' · ')}</Text>}
+            </Box>
+          </Box>
         </Box>
 
-        {s.reviews.length > 0 && (
-          <Box {...boxP}>
-            <Text bold>REVISIÓN · {s.reviews.length} INFORMES</Text>
-            {s.reviews.map(r => (
-              <Box flexDirection="row" gap={1} key={r.agent}>
-                <Text color={r.verdict === 'APPROVED' ? 'success' : r.verdict === '—' ? 'subtle' : 'warning'}>
-                  {r.verdict === 'APPROVED' ? '✓' : '●'}
-                </Text>
-                <Text>{r.agent.padEnd(22)}</Text>
-                <Text dimColor>{r.verdict.toLowerCase().replace('_', ' ')}</Text>
-              </Box>
-            ))}
+        <Conn lit={s.relayRunning && s.gatesPartial && s.reviews.length < 4} />
+        <Box {...boxP}>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Text bold>REVISORES · {s.reviews.length ? `${s.reviews.length} entregaron` : 'todavía no'}</Text>
+            <Text dimColor>en paralelo, sobre el diff</Text>
           </Box>
-        )}
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>{cards}</Box>
+        </Box>
 
         {s.pending.length > 0 && (
-          <Box {...boxP} borderColor={s.relayRunning ? 'warning' : 'error'}>
+          <Box {...boxP} borderColor={s.relayRunning ? 'warning' : 'error'} marginTop={1}>
             <Text bold color={s.relayRunning ? 'warning' : 'error'}>{s.relayRunning ? '● PARA VOS · EL RELEVO SIGUE' : '⏸ TE NECESITA'}</Text>
             {s.pending.slice(0, 4).map(p => <Text key={p} wrap="wrap">› {p}</Text>)}
             <Text dimColor>respondé en la conversación; la respuesta queda textual en el REQ</Text>
           </Box>
         )}
 
-        {s.estado.length > 0 && (
-          <Box flexDirection="column">
-            <Text dimColor>estado del REQ</Text>
-            {s.estado.map(l => <Text dimColor key={l} wrap="truncate-end">{l.replace(/[*`]/g, '')}</Text>)}
-          </Box>
-        )}
-        <Text dimColor>{s.accepted ? 'aceptado por el usuario · ' : ''}se actualiza cada 3 s · {root === '.' ? 'esta carpeta' : root}</Text>
+        <Conn lit={needsYou} />
+        <Box {...boxP} borderColor={band.c === 'text' ? 'subtle' : band.c}>
+          <Text bold color={band.c}>{band.t}</Text>
+          {band.d ? <Text dimColor wrap="truncate-end">{band.d}</Text> : null}
+        </Box>
+
+        <Box flexDirection="column" marginTop={1}>
+          <Text dimColor>registro del ciclo</Text>
+          {s.events.map((x, k) => (
+            <Box flexDirection="row" gap={1} key={`ev${k}`}>
+              <Cell w={5} dimColor>{hm(x.t)}</Cell>
+              <Cell w={18} color={x.who === 'vos' ? undefined : undefined} bold={x.who === 'vos'} dimColor={x.who !== 'vos'}>{x.who}</Cell>
+              <Box flexShrink={1}><Text wrap="truncate-end" color={TONE[x.tone]}>{x.what}</Text></Box>
+            </Box>
+          ))}
+        </Box>
+
+        <Box flexDirection="row" gap={2} marginTop={1}>
+          <Text color="success">{(s.root === '.' ? mem.cwd : s.root).split('/').pop()}</Text>
+          {s.branch ? <Text dimColor>{s.branch}</Text> : null}
+          <Text>✻ {s.relayRunning ? `relevo s${s.relay.length + 1}` : 'tu sesión'}</Text>
+          <Text color={pct >= 100 ? 'error' : pct >= 73 ? 'warning' : undefined} dimColor={pct < 73}>
+            contexto {Math.round((s.relayRunning ? s.relayCtx : ctx) / 1000)}K ({pct}%)
+          </Text>
+          <Text dimColor>⏱ {mins(since(s.startedAt, now))}</Text>
+        </Box>
       </Box>
     )
   })
