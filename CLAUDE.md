@@ -176,6 +176,8 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   over `workflow.max_lineas_ciclo` (2000). kuraka-close, for Directo, also demands acceptance tests locked before the
 #   code (--sin-pruebas-bloqueadas), the e2e-tester when screens changed (--sin-e2e) and an architect-reviewer pass on
 #   the REQ for an L cycle or one with a migration (--sin-diseno) — the user's waivers, never the session's.
+#   The context cut is `workflow.corte_contexto` (500K default). Relay sessions launch NO subagents (denied: a -p
+#   session that ends kills them); they mark `revision` and the interactive session runs the review — two rounds max.
 # Relay: carry a Directo cycle across FRESH headless sessions (`claude -p "/kuraka-directo --continuar REQ --relevo"`)
 # until it needs the user — nobody types /clear. Each session ends with `--marcar continuar|usuario|listo|cerrado`.
 # Unattended permissions: edits accepted, Bash limited to the cycle's commands (+ workflow.relevo_permitir),
@@ -353,10 +355,11 @@ security-audit agents), **balanced → `sonnet`** (backend/frontend/story/test/p
 
 **Claude account plans (`claude_plans:` in MODEL-ROUTING).** The model column depends on
 the user's subscription and is chosen PER MOUNT, not in the vault:
-`kuraka-mount.py --plan max|pro|team` (or `$KURAKA_CLAUDE_PLAN`, or the plan the project
+`kuraka-mount.py --plan max|pro|team|max-plus` (or `$KURAKA_CLAUDE_PLAN`, or the plan the project
 was last mounted with, or the TTY question; default `max`). `max` = the frontmatter
 above (byte-identical copy); `pro` ($20) and `team` (standard seat) = Sonnet ceiling +
-Haiku for mechanical work. Non-max plans rewrite only the agent `model:` line, inside
+Haiku for mechanical work; `max-plus` = Max one tier up for the builders (balanced → Opus,
+fast → Sonnet) — instead of copying whole agents to change their `model:` line. Non-max plans rewrite only the agent `model:` line, inside
 `kuraka_common.render_for_platform` — the same function the mount manifest hashes — and
 the plan is recorded in the manifest (`claude_plan`, `claude_plan_models`), so
 `detect_overrides` compares against that plan's render and a pro mount never reads as

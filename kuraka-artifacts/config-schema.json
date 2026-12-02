@@ -279,6 +279,15 @@
           "description": "Optional. The project's fast test gate (seconds): the registry tests a change to shared data breaks far from where it was made. kuraka-gates runs it before the suites.",
           "type": "string"
         },
+        "corte_contexto": {
+          "description": "Optional. Context (tokens) at which a Directo session is cut and the relay continues in a fresh one — a cost rule, not the model's window. Default 500000.",
+          "type": "integer",
+          "minimum": 100000
+        },
+        "relevo_permitir": {
+          "description": "Optional. Extra Bash permission rules for relay sessions, comma separated, e.g. Bash(terraform plan:*).",
+          "type": "string"
+        },
         "max_lineas_ciclo": {
           "description": "Optional. Lines a Directo cycle may add (code + tests, process docs excluded) before kuraka-gates says to cut the rest into another ticket. Default 2000.",
           "type": "integer",

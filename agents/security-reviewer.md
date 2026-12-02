@@ -135,6 +135,16 @@ declarations.
   class that most needs independent verification. (guai welcome-email: an
   out-of-scope wiring on `register` survived TWO reviews because both quoted
   the developer's "untouched, verified by git diff" instead of running it.)
+- **A widened guard makes the body MODIFIED.** If the cycle widens the ENTRY
+  CONDITION of an existing auth/credential/state-guarded route or function
+  (admitted status, role, predicate), treat it as modified even with its body
+  untouched: read the body for what it assumed about the caller (no prior
+  session, fresh row, unknown password). Enumerate every writer of the
+  credential/session with a grep of the operation (not a name) and probe each
+  one sequentially AND interleaved (request resolved its session before the
+  change, writes after), compared against the twin route that locks and
+  re-reads. Matters most in Directo, where the review reads only the diff
+  (editorial C14 SEC-1 HIGH: account takeover through a reused first-login route).
 
 ### 5. GDPR / Data Protection (if applicable)
 

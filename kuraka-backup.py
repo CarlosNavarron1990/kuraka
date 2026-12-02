@@ -28,7 +28,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import kuraka_common as kc
@@ -97,6 +97,21 @@ def diagnose_permission(exc: PermissionError) -> None:
         err(f"   Arreglo: sudo chown -R {me} \"{top}\"   (luego re-corré este backup)")
     else:
         err("   Revisá los permisos de escritura del destino (vault) y de lectura del origen.")
+
+
+def _keep_dir(vault: Path, slug: str) -> Path:
+    return kc.state_dir(vault, slug) / "pisados" / datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _report_kept(kept: list, vault: Path, slug: str) -> None:
+    """A store file the project's copy shrank to under half: its previous version was kept aside."""
+    if not kept:
+        return
+    where = kc.state_dir(vault, slug) / "pisados"
+    print(f"   ⚠️  {len(kept)} archivo(s) del store se achicaron a menos de la mitad — ¿un cambio de rama o un "
+          f"stash dejó una versión vieja? La versión anterior quedó en {where}/:")
+    for rel, before, after in kept[:8]:
+        print(f"       · {rel}  {before:,} → {after:,} bytes")
 
 
 def main() -> int:
@@ -191,10 +206,13 @@ def _main() -> int:
         if docs_root == "docs/process":
             docs_root = kc.config_docs_root(project, docs_root)
         n_layer = kc.snapshot_tree_incremental(project / layer_root, kc.layer_dir(vault, slug))
+        kept: list = []
         n_state = kc.snapshot_tree_incremental(project / docs_root,
-                                               kc.state_dir(vault, slug) / "docs-process")
+                                               kc.state_dir(vault, slug) / "docs-process",
+                                               keep=_keep_dir(vault, slug), kept=kept)
         if n_layer or n_state:
             print(f"🗄️  kuraka-backup --state-only · {slug}: layer +{n_layer}, state +{n_state}")
+        _report_kept(kept, vault, slug)
         return 0
 
     print(f"🗄️  kuraka-backup · {slug}  (rama: {branch}, plataforma: {platform})")
@@ -227,8 +245,11 @@ def _main() -> int:
         print(f"   layer/  ← {layer_root.rstrip('/')}/        ({n_layer} archivos)")
         # state = docs/process (REQ, stories, test-plans, schemas, checkpoints, …)
         state_src = project / args.docs_root
-        n_state = kc.snapshot_tree(state_src, kc.state_dir(vault, slug) / "docs-process")
+        kept: list = []
+        n_state = kc.snapshot_tree(state_src, kc.state_dir(vault, slug) / "docs-process",
+                                   keep=_keep_dir(vault, slug), kept=kept)
         print(f"   state/  ← {args.docs_root}/   ({n_state} archivos)")
+        _report_kept(kept, vault, slug)
         # instruments = project-owned rules + untracked scripts (gitignored
         # <platform>/rules and scripts/ outside git are lost on a branch switch)
         n_ins = kc.snapshot_instruments(project, vault, slug, platform=platform)

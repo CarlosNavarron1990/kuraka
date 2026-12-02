@@ -232,6 +232,13 @@ patterns. Apply those patterns; do not invent new ones.
   function-scoped monkeypatch) — fix the isolation before counting it as
   coverage. A full-suite exit 0 hid a real out-of-scope auth wiring behind an
   order-dependent guard (guai welcome-email).
+- **An oracle that cannot fail proves nothing.** An oracle of the form "fits /
+  does not overflow / closes on X" first asserts its stress condition is present
+  (e.g. `scrollHeight > clientHeight`, a line that wraps) and has one case per
+  trigger of X. "Spec X stays green without editing it" is `[PREDICCIÓN]` unless
+  its locators and navigation steps were checked against what the change moves
+  or hides (editorial C15: mutation S4-M2 survived; such a claim marked VERIFICADO
+  was false).
 - On a shared/session-scoped DB, assert **deltas / `>=`**, never absolute counts
   (an absolute `== 12` breaks when a sibling adds the 13th row).
 - Strip comments/docstrings before any token-scan / "must contain INSERT"

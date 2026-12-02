@@ -27,6 +27,11 @@ A claim about what code DOES must cite the **executable body** with
   describing it is evidence of nothing.
 - If you did not open the body this run, the claim is a hypothesis and must be
   labeled as such.
+- **"Still green" is a prediction.** "Test/spec X stays green without editing
+  it" is labelled `[PREDICCIÓN]` unless its locators and navigation steps were
+  checked against what the change moves or hides. Likewise an oracle ("fits",
+  "closes on X") that never asserts its stress condition is present cannot fail
+  and is not evidence (editorial C15: H-2 marked VERIFICADO, was false).
 
 ## R-CONTROL — non-existence claims carry a positive control
 

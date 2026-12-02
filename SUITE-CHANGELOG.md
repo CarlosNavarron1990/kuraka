@@ -27,6 +27,98 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Tras C21 en curso (editorial, 2026-12-02): 8 sesiones, ~US$ 50 de relevo, 36 permisos al usuario (8 vencidos, una
+  sesión 5 h parada) y revisores corridos dos veces.**
+  - `kuraka-permisos`: el cuerpo de un heredoc es DATO, no comandos (cada `cat > f <<'EOF'` se preguntaba); un heredoc
+    SIN comillas con `$( )` sigue preguntándose (la shell lo ejecuta). Lista del relevo + `git add`, `docker
+    run|stop|exec|inspect`, `cmp`, `uptime`, `xargs`, `stat`, `du`. `cp`/`mv`/`rm`/`sed -i`/`tee`/`touch`/`mkdir`/`ln`
+    los aprueba la herramienta (no la lista de Claude Code) solo si ningún argumento toca `.claude/` y `rm` no es
+    recursivo; `rm -r*` prohibido.
+  - **El relevo no lanza subagentes** (`Agent`/`Task` prohibidos): una sesión `-p` que termina mata a los que lanzó en
+    segundo plano — C21 perdió 3 revisiones. Nueva marca `--marcar revision`: la sesión interactiva lanza los
+    revisores, guarda los informes y relanza el relevo para los arreglos. Pasadas 2 rondas, la marca se vuelve
+    `usuario` con la pregunta (arreglar sin revisar / otro ticket / tercera ronda); `kuraka-close` avisa una `-r3`.
+  - Skill: un HIGH que reaparece en el mismo archivo en la ronda 2 es un problema de diseño — se para y se propone
+    rediseñar ese componente (C21: el lector de Excel sumó un HIGH nuevo en cada ronda). Un revisor que muere por el
+    límite de uso de Fable se relanza UNA vez en Opus y queda escrito (C21 r3 se lanzó dos veces).
+  - **Corte de contexto configurable** (`workflow.corte_contexto`, 500K por defecto, antes 300K fijo) y solo entre
+    etapas: C21 se partió en 7 sesiones cortadas a 175–250K y cada una pagó 70–170K por reorientarse. El panel lee
+    el mismo valor y muestra la marca `revision`.
+
+---
+
+## [1.3.0] — 2026-12-01 (cuarto harvest, rama `mejoras/harvest-2026-11`)
+
+Fuentes: 47 ciclos nuevos desde 2026-11-14 en 5 proyectos (editorialcesarvallejo 17, guai-agents-platform-azure 17,
+estimator-v2 7, possuite 4, sie-integraciones 2), su capa y sus overrides. Los ledgers 6.9 casi no dieron señal (un
+solo `falto-*` en todos los proyectos): lo integrado sale de lecciones, review-checks y RETROs. Entra también todo lo
+que estaba en "Sin publicar" (tercer harvest del 2026-11-27, Directo + relevo + permisos + panel, y las correcciones
+tras C20b/C20c), cuyas entradas siguen debajo tal como se escribieron. 16 ítems aprobados uno por uno.
+
+### Cambiado — revisores
+- **`code-reviewer`: piso de severidad.** IMPORTANT como mínimo lo que hace que el sistema diga algo falso o decida
+  mal (un 503 «reintentá» ante un fallo permanente, un texto que anuncia una acción sin salir del predicado que la
+  decide) y una escritura perdida entre dos escritores sin cerrojo aunque la ventana sea chica. Una «limitación
+  conocida» baja solo con la aceptación escrita de un humano (guai-azure #378: dos MINOR fueron bloqueantes; #366:
+  la carrera se reprodujo 4/150).
+- **`code-reviewer`: cada MINOR lleva destino** (`→ aplicar` / `→ contestar en la PR` / `→ fuera de alcance`); un
+  arreglo a medias es ABIERTO (guai-azure #378: los 4 MINOR volvieron como observaciones humanas).
+- **`code-reviewer`: código `[NUEVO]` vs `[MOVIDO de base:f:l]`** por contenido, no por ruta (guai-azure #380, #366).
+- **`security-reviewer`: una guarda de entrada ensanchada = ruta MODIFICADA** aunque el cuerpo no cambie; se lee el
+  cuerpo y se sondean los escritores de la credencial (editorial C14 SEC-1 HIGH). Pesa más en Directo, cuya revisión
+  lee el diff.
+- **`migration-reviewer`: contar-y-actuar toma el lock ANTES de contar**, reproducido con dos sesiones; una
+  migración citada como patrón se ataca antes de copiarla (editorial C16 MIG-1 HIGH).
+- **`e2e-tester` regla 21: cada spec nueva se corre aislada** antes de entregarla, o `NO EJECUTADA` en la primera
+  línea (editorial C13: 3/3 en rojo aislada, fix-run de 91K).
+- **`test-engineer` + `rules/19`: un oráculo tiene que poder fallar**; «sigue verde sin editarla» es `[PREDICCIÓN]`
+  hasta revisar localizadores y navegación (editorial C15).
+
+### Cambiado — flujo
+- **Directo §1: un estado NUEVO trae su tabla actor × acción** y el grep de las guardas que admiten estados
+  (guai-azure 3583: dos casos salieron recién en validar-pr).
+- **Ronda §4: lo que la revisión del delta encuentra fuera de la tabla no se arregla en bloque**: se muestra al
+  usuario por zona y elige (guai-azure: un extra abrió 3 rondas y ~600K).
+- **`cambio-alcance` que agrega superficie de despliegue/red/auth reabre su gate** (6.7 y 5.5 en el delegado;
+  `security-reviewer` en Directo) — estimator-v2 S05/S06A: un compose de la 6.9 expuso una API sin auth a la LAN.
+- **Lint y formateador limpios antes de `testlock lock`** (estimator-v2 S05/S06A: unlock + fix-run de 76K por un
+  import desordenado). Ahora también en Directo, que bloquea sus pruebas de aceptación.
+- **`/kuraka-update` con un ciclo abierto avisa** que lo nuevo aplica desde el próximo ciclo, y `kuraka-close`
+  aplica las exigencias de Directo de 1.3.0 solo a ciclos que empezaron con 1.3.0 o posterior (possuite
+  REQ-20261111: reglas y fase 3.95 llegaron a mitad de ciclo).
+
+### Añadido
+- **Plan Claude `max-plus`** (`kuraka-mount.py --plan max-plus`): balanced → Opus, fast → Sonnet. possuite copió 11
+  agentes enteros para cambiar la línea `model:` y las copias quedaron congeladas en texto viejo.
+- **`kuraka-backup`: un archivo del store que se achica a menos de la mitad se guarda antes en
+  `state/pisados/<fecha>/`** y se avisa (guai-azure GUAI-3583 FD-41: un stash pegó un checkpoint de 3 KB sobre el de
+  17 KB). Git reescribe los archivos restaurados, así que la fecha no distingue viejo de nuevo; el tamaño sí.
+
+### Corregido
+- **`rules/20` deja de imponer rutas de PetSuite** a todos los proyectos (`RealSchemaFixtures.php`,
+  `petsuite_backup.sql` quedan como ejemplo) y suma el punto 4: código que corre en OTRO motor (Lua de Redis, SQL
+  crudo) se prueba contra el motor real (possuite RT-1: refresh 503 con la suite verde, 6 fakes de `eval`).
+- **`rules/17` T10-S: 30–50K → 60–90K.** El arranque de un agente ya cuesta ~70K (estimator-v2: 3 re-runs mínimos de
+  1 tool use, 70–76K); cada re-run mínimo salía «fuera de presupuesto».
+
+### No integrado (a pedido, por débil o por congelar)
+- Modelo alternativo cuando `fable` llega al límite (degrada un gate en silencio; 1 ocurrencia), barrido de la
+  «clase» de un defecto de textos, calibrar literales contra el validador real, los cambios a `story-refiner` /
+  `po-analyst` del ciclo delegado (1 ocurrencia cada uno) y una skill `revisar-pr` genérica (guai-azure): función
+  nueva, se congela.
+
+### Store (higiene)
+- Borrados 794 archivos AppleDouble (`._*`) de `projects/`.
+- **Pendiente en los proyectos (no hecho: son consumidores):**
+  - possuite/claude: 13 overrides son copias viejas que solo cambiaban `model:` → montar con `--plan max-plus` y
+    limpiar. `pr-writer` está CONTAMINADO («PR para guai-agents-platform-azure»): genera PRs con el repo equivocado.
+  - editorial: 5 copias viejas (llimpi, arki, kuraka-wizard).
+  - estimator-v2: `skills/kuraka.md` viejo; `po-analyst` y `test-engineer` redundantes con su capa.
+  - possuite/camisassis antigravity: paquetes de terceros (hallmark, modern-web-guidance) — ruido para el harvest.
+
+### Resultados
+_pendiente_
+
 - **Lo que el ciclo delegado hacía por rol y Directo había perdido (2026-12-01).** Comparativa delegado (C01–C16) vs
   Directo (C18–C20c) en editorial: Directo es 6–18× más barato a igual calidad, pero perdió cuatro protecciones.
   `kuraka-close` las exige ahora en Directo, cada una con su dispensa del usuario:
@@ -537,8 +629,17 @@ también en esta versión; sus entradas siguen debajo, tal como se escribieron.
 - possuite `hallmark` (licencia por verificar) y `pos-*-auditor`; camisassis
   `vercel-react-best-practices` / `frontend-design`; skills de ops SIE.
 
-### Resultados (llenado por harvests futuros)
-- _pendiente_
+### Resultados (harvest 2026-12-01)
+- **39 ciclos en 5 proyectos** (36 desde el 14-11): editorial, guai-azure, estimator-v2, possuite, sie-integraciones.
+- **Primera es la versión con registro de validación real:** 28 de 39 ciclos con ledger 6.9 (1.1.0: 0 de 172).
+  Aceptación en primera ronda **13 de 28 (46 %)**; 6 aceptaciones **delegadas** (5 de ellas en Directo); 11 ciclos
+  `sin-registro`. Ajustes por ciclo 0,33; `falto-*` 0,03 (uno solo en toda la versión).
+- **Modos:** 13 normal, 8 Directo, 10 reducido, resto variantes. Veredictos: 21 MEDIUM, 5 HIGH, el resto texto libre.
+- **Retrabajo medio 2,03** (1.1.0: 0,87) — NO comparable: 1.2.0 lo deriva de la telemetría por hook y 1.1.0 lo
+  tipeaba el auditor. Tampoco el costo: los totales del delegado no incluyen al orquestador.
+- Lectura: la versión trajo medición donde antes no había (ledger, sesión principal, gates medidos). La señal de
+  mejora real todavía no se puede afirmar; la de 1.3.0 se mide por aceptación en primera ronda NO delegada,
+  tamaño de ciclo y dispensas usadas en el cierre.
 
 ---
 

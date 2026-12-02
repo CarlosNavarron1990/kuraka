@@ -12,14 +12,20 @@ Every relay session ends by calling this same script with `--marcar`:
 
     continuar   the session cut itself (heavy context, a long suite to launch) —
                 the next fresh session goes on from the REQ's `## Estado`
+    revision    the code is ready for the independent review: the INTERACTIVE session
+                launches the reviewers (a headless session that ends kills the
+                subagents it launched in the background — editorial C21 lost three
+                reviews that way), persists the reports and launches the relay again
+                for the fixes. A third round is not requested: past two, the open
+                findings become a question for the user.
     usuario     a decision only the user can make; the questions are in the REQ
     listo       the work is done and the gates are green: §5, the user validates
     cerrado     the cycle was closed
 
 Sessions run unattended, so they cannot ask for permission: file edits inside
 the project are accepted, Bash is limited to the commands a cycle uses (plus
-`workflow.relevo_permitir` from kuraka.config.yaml), and push/commit/reset and
-asking the user are denied. A denied command makes the session stop with
+`workflow.relevo_permitir` from kuraka.config.yaml), and push/commit/reset,
+asking the user and launching subagents are denied. A denied command makes the session stop with
 `usuario` and name it.
 
 Parts (`--partes REQ-a,REQ-b`): a requirement split in several cycles. They run
@@ -31,9 +37,9 @@ branch. Otherwise they run one after another, in the order given.
 Usage:
     kuraka-relevo.py <root> --req REQ [--max-sesiones 8] [--modelo M]
     kuraka-relevo.py <root> --partes REQ-a,REQ-b [...]
-    kuraka-relevo.py <root> --req REQ --marcar continuar|usuario|listo|cerrado --motivo "..." [--pendiente "..."]...
+    kuraka-relevo.py <root> --req REQ --marcar continuar|revision|usuario|listo|cerrado --motivo "..." [--pendiente "..."]...
 
-Exit 0 = listo/cerrado · 3 = waits for the user · 1 = stopped without a verdict.
+Exit 0 = listo/cerrado · 3 = waits for the user or for the review · 1 = stopped without a verdict.
 """
 from __future__ import annotations
 
@@ -54,14 +60,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import kuraka_common as kc  # noqa: E402
 
-NEXT = ("continuar", "usuario", "listo", "cerrado")
+NEXT = ("continuar", "revision", "usuario", "listo", "cerrado")
+MAX_REVIEW_ROUNDS = 2
 PERM_SERVER = "kuraka_permisos"
 PERM_WAIT = 1800  # seconds a permission request waits for the user before it is refused
 SESSION_TIMEOUT = 6 * 3600
 
 ALLOW = [
-    "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "Agent", "Task", "TodoWrite", "NotebookEdit",
+    "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "TodoWrite", "NotebookEdit",
     "Bash(make:*)", "Bash(docker compose:*)", "Bash(docker ps:*)", "Bash(docker logs:*)",
+    "Bash(docker run:*)", "Bash(docker stop:*)", "Bash(docker exec:*)", "Bash(docker inspect:*)",
+    "Bash(git add:*)", "Bash(cmp:*)", "Bash(uptime:*)", "Bash(xargs:*)", "Bash(stat:*)", "Bash(du:*)",
     "Bash(npm:*)", "Bash(npx:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(node:*)",
     "Bash(python3:*)", "Bash(python:*)", "Bash(pytest:*)", "Bash(uv:*)", "Bash(alembic:*)",
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git ls-files:*)",
@@ -75,6 +84,10 @@ ALLOW = [
 ]
 DENY = [
     "AskUserQuestion",
+    # a headless session that ends kills the subagents it launched in the background (editorial C21: three
+    # reviews lost, relaunched by hand): the reviewers and the e2e walk run from the interactive session
+    "Agent", "Task",
+    "Bash(rm -r:*)", "Bash(rm -R:*)", "Bash(rm -fr:*)", "Bash(rm -Rf:*)", "Bash(rm -fR:*)",
     "Bash(git push:*)", "Bash(git commit:*)", "Bash(git reset:*)", "Bash(git checkout:*)",
     "Bash(git switch:*)", "Bash(git clean:*)", "Bash(git rebase:*)", "Bash(git merge:*)",
     "Bash(rtk git push:*)", "Bash(rtk git commit:*)", "Bash(rtk git reset:*)", "Bash(rtk git checkout:*)",
@@ -166,7 +179,16 @@ def marcar(root: Path, req: str, siguiente: str, motivo: str, pendiente: "list[s
     if siguiente not in NEXT:
         print(f"❌ --marcar debe ser uno de {', '.join(NEXT)}", file=sys.stderr)
         return 2
-    row = {"req": req, "siguiente": siguiente, "motivo": motivo.strip(), "pendiente": [p for p in pendiente if p.strip()],
+    pendiente = [p for p in pendiente if p.strip()]
+    if siguiente == "revision":
+        done = review_rounds(root, req)
+        if done >= MAX_REVIEW_ROUNDS:
+            siguiente = "usuario"
+            pendiente.append(f"Ya hubo {done} rondas de revisión y quedan hallazgos abiertos: ¿se arreglan sin otra "
+                             "revisión, pasan a otro ticket, o se hace una tercera ronda? (si un HIGH reapareció en el "
+                             "mismo archivo, la recomendación es rediseñar ese componente, no parcharlo otra vez)")
+            print(f"⚠️  ya hubo {done} rondas de revisión (tope {MAX_REVIEW_ROUNDS}): queda marcado `usuario`.")
+    row = {"req": req, "siguiente": siguiente, "motivo": motivo.strip(), "pendiente": pendiente,
            "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "at": _now()}
     p = handoff_path(root, req)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -175,6 +197,18 @@ def marcar(root: Path, req: str, siguiente: str, motivo: str, pendiente: "list[s
     if siguiente == "continuar":
         print("   terminá la sesión ahora: el relevo lanza la siguiente con el contexto limpio.")
     return 0
+
+
+def review_rounds(root: Path, req: str) -> int:
+    """Review rounds already persisted for the cycle: `<REQ>-<agent>.md` is round 1, `-r2.md` round 2…"""
+    d = root / kc.config_docs_root(root) / "reviews"
+    rounds = 0
+    for f in d.glob(f"{req}-*.md") if d.is_dir() else []:
+        if f.name.startswith("._") or "architect-reviewer" in f.name or "e2e-tester" in f.name:
+            continue
+        m = re.search(r"-r(\d+)\.md$", f.name)
+        rounds = max(rounds, int(m.group(1)) if m else 1)
+    return rounds
 
 
 def estado_signature(root: Path, req: str) -> str:
@@ -423,7 +457,7 @@ def run_parts(root: Path, parts: "list[str]", max_sessions: int, model: str) -> 
 def report(results: dict, parallel: bool = False) -> int:
     worst = 0
     for p, (state, info, where) in results.items():
-        icon = {"listo": "✅", "cerrado": "✅", "usuario": "❓"}.get(state, "⚠️")
+        icon = {"listo": "✅", "cerrado": "✅", "usuario": "❓", "revision": "🔎"}.get(state, "⚠️")
         print(f"{icon} {p}: {state}" + (f" — {info.get('motivo')}" if info.get("motivo") else ""))
         if parallel:
             print(f"   copia de trabajo: {where}")
@@ -431,7 +465,9 @@ def report(results: dict, parallel: bool = False) -> int:
             print(f"   · {q}")
         if info.get("log"):
             print(f"   log: {info['log']}")
-        worst = max(worst, 0 if state in ("listo", "cerrado") else 3 if state == "usuario" else 1)
+        if state == "revision":
+            print("   la sesión interactiva lanza los revisores, guarda sus informes y vuelve a lanzar el relevo")
+        worst = max(worst, 0 if state in ("listo", "cerrado") else 3 if state in ("usuario", "revision") else 1)
     return worst
 
 

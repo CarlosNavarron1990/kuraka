@@ -71,7 +71,7 @@ sys.path.insert(0, str(HERE))
 import kuraka_common as kc  # noqa: E402
 
 
-CUT_SESSION_TOKENS = 300_000  # above this, the review + validation turns cost more than a reload
+CUT_SESSION_TOKENS = 500_000  # default; kuraka-preflight.cut_tokens reads workflow.corte_contexto
 SLOW_SUITE_SECONDS = 300      # a suite slower than this runs once per cycle and never in a heavy session
 
 
@@ -278,6 +278,7 @@ def main(argv: "list[str] | None" = None) -> int:
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
     ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
     slow = slowest_suite(pre, root)
+    cut = pre.cut_tokens(root)
     has_suite = any(n.endswith(".test_cmd") for n, _ in todo)
 
     def hold_for(gate: str) -> str:
@@ -288,7 +289,7 @@ def main(argv: "list[str] | None" = None) -> int:
             return ""
         if a.pre_revision:
             return f"la suite tarda ~{int(own // 60)} min: corre UNA vez, después de los arreglos de la revisión"
-        if ctx >= CUT_SESSION_TOKENS and not a.sin_corte:
+        if ctx >= cut and not a.sin_corte:
             return f"la sesión carga ~{ctx // 1000}K y la suite tarda ~{int(own // 60)} min: la lanza la sesión nueva"
         return ""
     try:
@@ -420,7 +421,7 @@ def main(argv: "list[str] | None" = None) -> int:
     if cut_pending:
         print(f"✂  Cortá acá: anotá `## Estado` en el REQ; la sesión nueva lanza esta misma corrida. {cut_how(root, a.req)}")
         return 1
-    if ctx >= CUT_SESSION_TOKENS:
+    if ctx >= cut:
         print(f"✂  la sesión carga ~{ctx // 1000}K tokens y cada turno los relee. "
               + ("Buen punto de corte: " if green else "Cortá YA, antes de arreglar el rojo (queda en este registro y en su log): ")
               + f"anotá en el REQ qué sigue (`## Estado`). {cut_how(root, a.req)}")

@@ -61,12 +61,37 @@ def _relay_lists(root: Path) -> "tuple[list[str], list[str]]":
     return perms["allow"], perms["deny"]
 
 
+HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
 def segments(cmd: str) -> "list[str] | None":
     """Split a shell command at && || ; | & and newlines outside quotes.
-    None when it holds something a list cannot judge: $( … ) or backticks."""
+    None when it holds something a list cannot judge: $( … ) or backticks.
+    A heredoc's body is DATA for the command that reads it, not commands: editorial C21 asked the user for
+    every `cat > f <<'EOF' … EOF`, because each line of the body was read as an unknown command."""
     out, cur, q, k = [], [], "", 0
+    pending: "list[tuple[str, bool, bool]]" = []  # (delimiter, <<-, quoted) of the heredocs opened on this line
     while k < len(cmd):
         c = cmd[k]
+        if not q and c == "<" and cmd.startswith("<<", k) and not cmd.startswith("<<<", k):
+            m = HEREDOC.match(cmd, k)
+            if m:
+                pending.append((m.group(3), m.group(1) == "-", bool(m.group(2))))
+                cur.append(m.group(0)); k = m.end(); continue
+        if not q and c == "\n" and pending:
+            out.append("".join(cur)); cur = []
+            k += 1
+            for delim, dash, quoted in pending:  # skip each body up to its delimiter line
+                while k <= len(cmd):
+                    end = cmd.find("\n", k)
+                    line = cmd[k:] if end < 0 else cmd[k:end]
+                    k = len(cmd) + 1 if end < 0 else end + 1
+                    if (line.lstrip("\t") if dash else line) == delim:
+                        break
+                    if not quoted and ("$(" in line or "`" in line):
+                        return None              # an unquoted heredoc RUNS its command substitutions
+            pending = []
+            continue
         if q:
             if c == "\\" and q == '"' and k + 1 < len(cmd):
                 cur.append(cmd[k:k + 2]); k += 2; continue
@@ -138,6 +163,26 @@ def _rule_hits(cmd: str, rules: "list[str]") -> bool:
     return False
 
 
+# Commands that change files, approved here — never in the session's allow list, which Claude Code applies
+# before this tool sees the command — only when no argument reaches `.claude/` (outside project/tools) and,
+# for rm, nothing is recursive.
+FILE_CMDS = ("cp", "mv", "rm", "sed", "tee", "touch", "mkdir", "ln")
+
+
+def _file_cmd_ok(cmd: str) -> bool:
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    if not words or words[0] not in FILE_CMDS:
+        return False
+    if words[0] == "rm" and any(w.startswith("-") and ("r" in w or "R" in w) for w in words[1:]):
+        return False
+    if words[0] == "sed" and not any(w.startswith("-i") for w in words[1:]) and "-n" not in words:
+        return False
+    return not any(".claude/" in w and ".claude/project/tools/" not in w for w in words[1:])
+
+
 def auto_decision(root: Path, tool: str, inp: dict, allow: "list[str]", deny: "list[str]") -> "dict | None":
     """allow / deny without asking, or None to ask the person."""
     if tool != "Bash":
@@ -155,7 +200,7 @@ def auto_decision(root: Path, tool: str, inp: dict, allow: "list[str]", deny: "l
         if cmd.startswith("$") or _rule_hits(cmd, deny):
             return None if not _rule_hits(cmd, deny) else {
                 "behavior": "deny", "message": f"`{cmd[:80]}` está prohibido en el relevo."}
-        if not _rule_hits(cmd, allow):
+        if not _rule_hits(cmd, allow) and not _file_cmd_ok(cmd):
             return None
         if any(".claude/" in t and ".claude/project/tools/" not in t for t in targets):
             return None                        # writing into .claude/ through a redirection: ask

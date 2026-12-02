@@ -80,14 +80,14 @@ def test_gates_say_when_the_session_is_heavy_enough_to_cut(tmp_path):
     (home / "projects" / "-p").mkdir(parents=True)
     (home / "projects" / "-p" / "sess-heavy-0002.jsonl").write_text(json.dumps(
         {"type": "assistant", "message": {"id": "m1", "usage": {
-            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 450000,
+            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 650000,
             "output_tokens": 1}}}) + "\n")
     root = project(tmp_path)
     env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-heavy-0002", "CLAUDE_CONFIG_DIR": str(home), "HOME": str(tmp_path)}
     r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"],
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0 and "kuraka-relevo.py" in r.stdout
-    assert json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())["context_tokens"] == 450001
+    assert json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())["context_tokens"] == 650001
 
 
 def test_the_gate_timeout_comes_from_the_config(tmp_path):
@@ -274,7 +274,7 @@ def _slow_history(root: Path, seconds: float = 2900.0) -> None:
         "gates": [{"gate": "backend.test_cmd", "exit": 0, "seconds": seconds}]}))
 
 
-def _heavy_env(tmp_path: Path, sid: str, tokens: int = 450000) -> dict:
+def _heavy_env(tmp_path: Path, sid: str, tokens: int = 650000) -> dict:
     import os
     home = tmp_path / "claude-home"
     (home / "projects" / "-p").mkdir(parents=True, exist_ok=True)
@@ -516,3 +516,15 @@ def test_gates_measure_the_cycle_size_and_say_when_to_cut(tmp_path):
     (root / "api" / "big.py").write_text("x = 1\n" * 10)
     r = run("kuraka-gates.py", str(root), "--req", "REQ-1", "--solo", "lint_cmd")
     assert "📏 tamaño del ciclo: 10 líneas" in r.stdout, r.stdout
+
+
+def test_the_cut_is_500k_by_default_and_the_project_can_move_it(tmp_path):
+    """editorial C21: a 300K cut split one cycle into 7 relay sessions, each paying to re-orient."""
+    import os
+    root = project(tmp_path)
+    env = {**os.environ, **_heavy_env(tmp_path, "sess-mid-0006", tokens=400000)}
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "✂" not in r.stdout, r.stdout
+    (root / "kuraka.config.yaml").write_text((root / "kuraka.config.yaml").read_text() + "workflow:\n  corte_contexto: 300000\n")
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"], capture_output=True, text=True, env=env)
+    assert "✂" in r.stdout and "kuraka-relevo.py" in r.stdout, r.stdout

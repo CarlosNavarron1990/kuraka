@@ -11,7 +11,7 @@ const PANE = 'kuraka'
 const POLL_MS = 3000
 const SP = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const MASCOT = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  ']
-const CUT = 300_000
+const CUT = 500_000   // default; kuraka.config.yaml `workflow.corte_contexto` overrides it (mem.cut)
 
 const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-3' })
 const frameAtom = atom({ plugin: 'kuraka-panel', key: 'frame' } as const, 0)
@@ -121,6 +121,8 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   mem.diag += ` · ${entries.length} archivos en ${dir}, ${decls.length} ciclos`
   if (!decls.length) return null
   const cfg = await text($, `${root}/kuraka.config.yaml`)
+  const cutCfg = cfg.match(/corte_contexto:\s*["']?(\d[\d_]*)/)?.[1]
+  mem.cut = cutCfg ? Math.max(100_000, Number(cutCfg.replace(/_/g, ''))) : CUT
   const docs = `${root}/${(cfg.match(/docs_process_root:\s*["']?([^"'\s#]+)/)?.[1] || 'docs/process').replace(/\/$/, '')}`
   const loaded = await Promise.all(decls.map(async e => ({ e, d: await json($, `${dir}/${e.name}`) })))
   const byTime = [...loaded].sort((a, b) => b.e.mtimeMs - a.e.mtimeMs)
@@ -228,8 +230,8 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   }
   push(String(pre.started_at || ''), 'tu sesión', 'abrió el ciclo (preflight)', '')
   hist.forEach((h, k) => push(String(h.at || ''), `relevo s${k + 1}`,
-    `${h.siguiente === 'continuar' ? '✂ siguió en otra' : h.siguiente === 'usuario' ? '⏸ te pidió algo' : h.siguiente === 'listo' ? '✓ listo' : h.siguiente}: ${h.motivo || ''}`,
-    h.siguiente === 'usuario' ? 'bad' : h.siguiente === 'listo' ? 'ok' : ''))
+    `${h.siguiente === 'continuar' ? '✂ siguió en otra' : h.siguiente === 'usuario' ? '⏸ te pidió algo' : h.siguiente === 'revision' ? '🔎 lista para revisar' : h.siguiente === 'listo' ? '✓ listo' : h.siguiente}: ${h.motivo || ''}`,
+    h.siguiente === 'usuario' ? 'bad' : h.siguiente === 'listo' ? 'ok' : h.siguiente === 'revision' ? 'warn' : ''))
   if (relayRunning) push(relaySince, 'relevo', 'sesión en curso', '')
   answered.forEach(a => {
     push(a.pedido, 'relevo', `pidió permiso: ${a.resumen.replace(/^Bash: /, '').slice(0, 60)}`, 'warn')
@@ -275,21 +277,23 @@ function mood(s: Snap): [Mood, string] {
     return ['bad', `te necesita · ${s.pending[0] || s.handoffMotivo || 'una decisión'}`]
   if (s.pending.length) return ['warn', `relevo · sesión ${s.relay.length + 1} trabajando · hay algo para vos cuando puedas (no lo frena)`]
   if (s.handoffNext === 'listo') return ['ok', 'listo para validar: recorré los escenarios']
+  if (s.handoffNext === 'revision' && !s.relayRunning) return ['warn', 'lista para revisar: tu sesión lanza los revisores']
   if (s.relayRunning) return ['run', `relevo · sesión ${s.relay.length + 1} trabajando`]
   if (s.gatesGreen === false) return ['bad', 'gates en rojo']
   return ['idle', s.estado[0]?.replace(/[*`]/g, '').slice(0, 90) || 'tu sesión trabaja el ciclo']
 }
 const COLOR: Record<Mood, string> = { bad: 'error', warn: 'warning', ok: 'success', run: 'text', idle: 'text' }
 
-// barra de contexto de 0 a 400K con la marca del corte en 300K
+// barra de contexto: la marca del corte (workflow.corte_contexto, 500K por defecto) a 3/4 del ancho
 function ctxBar(k: number, n: number): { on: string; off: string; tick: boolean; tail: string; color: string } {
-  const f = Math.round(Math.min(Math.max(k / 400_000, 0), 1) * n), cut = Math.round(0.75 * n)
-  const color = k >= CUT ? 'error' : k >= 220_000 ? 'warning' : 'text'
+  const top = mem.cut / 0.75
+  const f = Math.round(Math.min(Math.max(k / top, 0), 1) * n), cut = Math.round(0.75 * n)
+  const color = k >= mem.cut ? 'error' : k >= mem.cut * 0.75 ? 'warning' : 'text'
   if (f > cut) return { on: '█'.repeat(f), off: '░'.repeat(n - f), tick: false, tail: '', color }
   return { on: '█'.repeat(f), off: '░'.repeat(cut - f), tick: true, tail: '░'.repeat(n - cut - 1), color }
 }
 
-const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
+const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', cut: CUT, ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
 
 // La raíz del proyecto: la carpeta con kuraka.config.yaml, subiendo desde donde
 // arrancó la sesión. Una ruta relativa no sirve: la sesión hace `cd backend/` y
@@ -416,7 +420,7 @@ export const register: Register = (on, options) => {
         <Cell w={8} dimColor>{mins(r.minutes)}</Cell>
         <Box flexShrink={1}>
           <Text wrap="truncate-end" color={r.next === 'usuario' ? 'error' : r.next === 'listo' ? 'success' : undefined} dimColor={r.next === 'continuar'}>
-            {r.next === 'continuar' ? '✂ siguió en otra' : r.next === 'usuario' ? '⏸ te pidió algo' : r.next === 'listo' ? '✓ terminó' : r.next || 'sin marca'}
+            {r.next === 'continuar' ? '✂ siguió en otra' : r.next === 'usuario' ? '⏸ te pidió algo' : r.next === 'revision' ? '🔎 a revisión' : r.next === 'listo' ? '✓ terminó' : r.next || 'sin marca'}
             {r.cost !== null ? ` · US$ ${r.cost.toFixed(2)}` : ''}
           </Text>
         </Box>

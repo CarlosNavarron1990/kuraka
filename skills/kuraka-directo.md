@@ -105,6 +105,12 @@ from this list — for each NEW or CHANGED state or outcome:
    response, a probe) and which are assumed. An assumed one is either probed
    now, with the user's permission, or listed as UNVERIFIED.
 6. **Numbers:** every threshold, deadline and limit — fixed or configurable.
+   **A NEW state** (a status, a phase of a flow): one row per existing action
+   of each actor — cancel, choose, confirm incompletely, expire, retry — and
+   whether the guard that admits states (`_X_STATUSES`, an `in (...)`, a
+   `match`) accepts the new one. Grep those lists now; the reviewer greps them
+   again (guai-azure 3583: "cannot cancel while POR_CONFIRMAR" and "confirmed
+   without a date" surfaced only at the PR).
 7. **What is explicitly out.**
 
 Ask only what changes a contract, an acceptance check or a test; pick the
@@ -148,8 +154,9 @@ cycle without it (`--sin-diseno "motivo"` is the user's waiver).
 
 **Size M or L: hand §2–§4 to the relay** once the user has agreed the document
 and the preflight is done. This session stays light for what needs the user
-(decisions, §5); the building, the gates and the review run in fresh sessions
-that cut themselves (§Relevo). Size S: implement here.
+(decisions, launching the review, §5); the building, the gates and the
+review's fixes run in fresh sessions that cut themselves only at the project's
+cut (§Relevo). Size S: implement here.
 
 ## 2. Implement
 
@@ -178,7 +185,9 @@ what it does.
 one test per agreed scenario that can be automated — in its OWN file(s)
 (`test_<feature>_acceptance.py`, `<Feature>.acceptance.test.tsx`), asserting
 the business result the scenario states — run them, see them RED for the
-right reason (the behaviour is missing, not an import error), and lock them:
+right reason (the behaviour is missing, not an import error), make them pass
+the project's lint AND formatter in check mode (a lock over an unsorted import
+costs an unlock and a fix-run later — estimator-v2 S05/S06A), and lock them:
 
 ```bash
 python3 "${KURAKA_VAULT}/kuraka-testlock.py" lock <project-root> --req <REQ> <acceptance test files>
@@ -325,8 +334,22 @@ user's waiver, not yours).
 **A first pass with a BLOCKER or CRITICAL gets a second pass** by the same
 reviewer, over the hunks that changed since — fixes nobody read are the
 unreviewed code of the cycle. `kuraka-close` refuses to close without it
-(`--sin-segunda-revision "motivo"` is the user's waiver, not yours). Two rounds
-maximum, then the open findings go to the user.
+(`--sin-segunda-revision "motivo"` is the user's waiver, not yours). **Two
+rounds maximum, then the open findings go to the user** in one
+`AskUserQuestion`: fix without another review, another ticket, or a third
+round — never a third round on your own (C21 ran three; `kuraka-relevo
+--marcar revision` refuses it and `kuraka-close` flags it).
+
+**A HIGH that reappears in the same file in round 2 is a design problem, not
+a bug.** Do not patch it a third time: stop, tell the user, and propose
+redesigning that component once (what the reviewers attacked, the standard
+safe approach for it, its limits set before parsing) — or moving it to its own
+ticket. C21's Excel reader got a new HIGH in every round: 1, 2, then 1 more.
+
+**A reviewer that dies on the model's usage limit** (it stops within its first
+minute with a limit error) is relaunched ONCE with `model: "opus"` — and the
+REQ and the RETRO say so (`revisor en Opus por límite de Fable`). Never a
+second relaunch, never a silent downgrade.
 
 ## Relevo — the cycle continues by itself
 
@@ -355,6 +378,10 @@ the result:
   to `.claude/` it could not make; no question to the user); if the change has
   screens, launch `e2e-tester` HERE on the scenarios under `## Para recorrer con
   pantalla` (the relay cannot: see below) and persist its report; then §5.
+- `revision` → run §4 HERE: launch the reviewers in one message, wait for ALL
+  their reports, persist them (`reviews/<REQ>-<agent>.md`, `-r2.md` for the
+  second round), write in `## Estado` which findings the fixes must cover, and
+  launch the relay again for the fixes and the final gates.
 - `usuario` → ask the pending questions (they are in the output and in the
   REQ) in ONE `AskUserQuestion`, write the answers verbatim in the REQ, and
   launch the relay again.
@@ -382,24 +409,32 @@ cerrar` in the REQ and keep going — it is not a blocker. Keep `## Estado` curr
 session knows. The LAST thing you do is mark what comes next:
 
 ```bash
-python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ> --marcar <continuar|usuario|listo> --motivo "<una línea>" [--pendiente "<pregunta>"]...
+python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ> --marcar <continuar|revision|usuario|listo> --motivo "<una línea>" [--pendiente "<pregunta>"]...
 ```
 
-- `continuar` — the gates printed `✂` or this session is heavy: the next one
-  goes on. Also right before a slow full suite, if this session is already
-  past ~300K.
+- `continuar` — the gates printed `✂`: the session is past the project's cut
+  (`workflow.corte_contexto`, 500K by default). Cut ONLY at a stage boundary —
+  a layer finished, the pre-review gates green, the review's fixes applied —
+  never between a review and its fixes, and never "for a clean session" below
+  the cut: every new session pays 70–170K to re-orient and loses the why of
+  what the previous one decided (editorial C21: 7 sessions, cut at 175–250K).
+- `revision` — the pre-review gates are green and the diff is ready for §4.
+  The relay session does NOT launch the reviewers (below); it marks this and
+  ends. Past two rounds the script turns it into `usuario` by itself.
 - `usuario` — a decision, a denied command, or a blocker you cannot settle.
 - `listo` — the review's fixes are in and the FINAL gates (full, not
   `--pre-revision`) are green: what is left is §5, which needs the user.
 
 No commit, push or close happens in a relay session.
 
-**No `e2e-tester` in a relay session.** Its subagents get no Bash there —
-nothing can approve their commands (editorial C20b: the walk ran 0 of 5
-scenarios and reported LOW, while the review looked complete). Launch the code,
-security and migration reviewers as usual; for the screens, list the scenarios
-to walk under `## Para recorrer con pantalla` in the REQ and say in the
-`listo` note that the walk is pending. The interactive session runs it.
+**No subagents in a relay session** — the relay's permissions deny them. A
+headless session ends when its turn ends, and the subagents it launched in the
+background die with it: editorial C21 launched three reviewers, ended nine
+turns later, and the three reviews were lost and relaunched by hand. The
+`e2e-tester` had a second reason (its subagents get no Bash there: C20b walked
+0 of 5 scenarios). So: for §4 mark `revision`; for the screens, list the
+scenarios under `## Para recorrer con pantalla` and say in the `listo` note
+that the walk is pending. The interactive session runs both.
 
 ## 5. The user validates
 
@@ -409,6 +444,13 @@ adjustment they ask for is recorded verbatim before code moves:
 ```bash
 python3 "${KURAKA_VAULT}/kuraka-ajuste.py" add <project-root> --req <REQ> --tipo <bug|ux|cambio-alcance|falto-preguntar|falto-hacer|entorno> --debio "<1 preguntas | 2 implementación | 4 revisión>" --texto "<their words>"
 ```
+
+An adjustment of type `cambio-alcance` that adds deployment, network or
+authentication surface (a Dockerfile, a compose service, a published port, a
+login) is not closed by a boot test: it gets `security-reviewer` on that delta
+(and the deployment check if the project has one) before the re-walk —
+estimator-v2 S05 added a compose in validation that published an
+unauthenticated API with the real key to the whole LAN, twice.
 
 Resolve, re-walk the same scenario, `resolver`, and close with `aceptar`
 (`--delegada "<their words>"` if they hand the validation back without trying

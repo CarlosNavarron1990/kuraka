@@ -309,6 +309,11 @@ workflow:
   # before kuraka-gates prints `✂ alcance` and asks to cut the rest. Default 2000.
   # max_lineas_ciclo: 2000
 
+  # Optional. Context (tokens) at which a Directo session is cut and the relay
+  # continues in a fresh one. A cost rule, not the model's window; cuts happen
+  # only at a stage boundary. Default 500000.
+  # corte_contexto: 500000
+
   # Optional. Seconds ONE gate command may take (kuraka-preflight's baseline and
   # kuraka-gates). Set it when the full suite takes longer than 15 minutes —
   # a baseline cut by the default gives no verdict and has to be run again.

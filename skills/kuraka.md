@@ -808,7 +808,11 @@ The ledger is written by a **script, never by hand** (zero tokens):
    it (e.g. `1 po-analyst` for a question never asked, `6.8 recorrido` for a
    flow the smoke did not walk). `falto-preguntar` / `falto-hacer` are the
    signal that improves Kuraka; `cambio-alcance` is a real new decision (record
-   it, and get the delta approved like any scope change).
+   it, and get the delta approved like any scope change). A `cambio-alcance`
+   that adds deployment, network or auth surface (Dockerfile, compose service,
+   published port, login) re-opens the gate that owns it: a 6.7 delta, and a
+   5.5 delta when the exposure changes — a boot test is not enough (estimator-v2
+   S05/S06A: a 6.9 compose exposed an unauthenticated API to the LAN).
 3. **Resolve** through the normal machinery: a Phase 4 delta by the developer
    agent (gates, review on the delta), then re-run **the same** recorrido /
    smoke spec, `kuraka-ajuste.py resolver --id N --resolucion "…"`, and open

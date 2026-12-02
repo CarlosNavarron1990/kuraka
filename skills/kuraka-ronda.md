@@ -110,8 +110,12 @@ paths that reach the changed lines, and — when §2's concurrency rule applied 
 to try to break the lock order with a second session. Add `security-reviewer`
 or `migration-reviewer` by the same triggers as Directo.
 
-Persist the report as `reviews/<REQ>-<agent>.md`. Fix what it finds and re-run
-§3. A BLOCKER or CRITICAL gets a second pass over the changed hunks
+Persist the report as `reviews/<REQ>-<agent>.md`. Fix what it finds ON THE
+LINES THIS ROUND CHANGED and re-run §3. A finding on code the human review
+never mentioned is NOT fixed in the same breath: show it to the user by zone
+(`file:line`, what would change) and they choose — fix now, or `otra PR`. One
+such extra in guai-azure opened three more rounds and ~600K tokens; it is the
+"code written during the review" this mode exists to avoid. A BLOCKER or CRITICAL gets a second pass over the changed hunks
 (`<REQ>-<agent>-r2.md`); `kuraka-close` refuses to close without it.
 
 ## 5. Before pushing

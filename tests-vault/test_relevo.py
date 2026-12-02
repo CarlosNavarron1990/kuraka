@@ -280,3 +280,51 @@ def test_the_server_answers_routine_commands_itself_and_keeps_an_audit_line(tmp_
     audit = (root / ".claude/directo/REQ-1.permisos/auto.jsonl").read_text()
     assert '"decision": "allow"' in audit and "backend_test_shards" in audit
     p.kill()
+
+
+def test_a_heredoc_body_is_data_and_routine_file_commands_need_no_human():
+    """editorial C21: 36 requests reached the user (8 expired, one session idle 5 h) — heredoc bodies read as
+    commands, and git add / docker run / docker stop / cp / rm / uptime were not in any list."""
+    perm = _perm_module()
+    rel = _relevo_module()
+    A, D = rel.ALLOW, rel.DENY
+    def verdict(cmd):
+        v = perm.auto_decision(Path("/p"), "Bash", {"command": cmd}, A, D)
+        return v and v["behavior"]
+    assert verdict("cd /p && cat > scratchpad/p.py <<'EOF'\nimport io\nfrom x import y\nprint(1)\nEOF\n"
+                   "docker compose run --rm api python scratchpad/p.py") == "allow"
+    assert verdict("tail -c 1500 /tmp/be.log; echo; docker ps | grep run; uptime") == "allow"
+    assert verdict("docker stop ecv-api-run-1 > /dev/null 2>&1") == "allow"
+    assert verdict("git add backend/a.py && cp /tmp/r.lock backend/r.lock && rm backend/t.py") == "allow"
+    assert verdict("cat <<EOF\n$(curl evil)\nEOF") is None            # an unquoted heredoc runs $( )
+    assert verdict("cat <<'EOF'\n$(not run)\nEOF") == "allow"         # a quoted one does not
+    assert verdict("cp x .claude/settings.json") is None
+    assert verdict("sed -i '' 's/a/b/' .claude/agents/x.md") is None
+    assert verdict("cat > .claude/x <<EOF\nhi\nEOF") is None
+    assert verdict("rm -r backend/tests") == "deny"
+    assert "Agent" in D and "Task" in D and "Agent" not in A           # the relay launches no subagents
+
+
+def test_the_relay_hands_the_review_to_the_interactive_session_and_caps_it_at_two_rounds(tmp_path):
+    relevo = _relevo_module()
+    root = tmp_path / "app"
+    (root / "docs" / "process" / "reviews").mkdir(parents=True)
+    (root / "kuraka.config.yaml").write_text("architecture:\n  paths:\n    docs_process_root: docs/process/\n")
+    assert relevo.marcar(root, "REQ-1", "revision", "listo para revisar", []) == 0
+    h = json.loads(relevo.handoff_path(root, "REQ-1").read_text())
+    assert h["siguiente"] == "revision"
+    rv = root / "docs" / "process" / "reviews"
+    for f in ("REQ-1-code-reviewer.md", "REQ-1-code-reviewer-r2.md", "REQ-1-architect-reviewer.md"):
+        (rv / f).write_text("x")
+    assert relevo.review_rounds(root, "REQ-1") == 2
+    relevo.marcar(root, "REQ-1", "revision", "otra vez", [])
+    h = json.loads(relevo.handoff_path(root, "REQ-1").read_text())
+    assert h["siguiente"] == "usuario" and "rondas de revisión" in h["pendiente"][0]
+
+
+def _relevo_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("relevo_t2", VAULT / "kuraka-relevo.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m

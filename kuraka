@@ -57,7 +57,7 @@ usage() {
 
   kuraka mount [dir]       montar Kuraka en dir (default: carpeta actual) — Claude Code
                            (interactivo: menú de categorías + detección de MCP + banner)
-  kuraka mount --plan max|pro|team [dir]
+  kuraka mount --plan max|pro|team|max-plus [dir]
                            cuenta Claude → modelos de los agentes (max: Fable/Opus;
                            pro/team: Sonnet/Haiku). Sin flag: $KURAKA_CLAUDE_PLAN,
                            el plan del último mount, o se pregunta (default max)

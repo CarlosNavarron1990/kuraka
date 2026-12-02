@@ -98,6 +98,10 @@ platforms:
 #         guai-agents-platform-azure and sie-integraciones ran with).
 #   team  Claude Team (standard seat) — same limits class as Pro → same column.
 #         A premium seat behaves like Max: mount it with --plan max.
+#   max-plus  Claude Max with room to spare: one tier up for the builders —
+#         Opus writes the code (balanced) and Sonnet does the mechanical work
+#         (fast). possuite copied 11 whole agents to change that one line, and
+#         the copies froze on old framework text (harvest 2026-12).
 # -----------------------------------------------------------------------------
 claude_plans:
   max:
@@ -115,6 +119,11 @@ claude_plans:
     heavy:    sonnet
     balanced: sonnet
     fast:     haiku
+  max-plus:
+    frontier: fable
+    heavy:    opus
+    balanced: opus
+    fast:     sonnet
 
 # -----------------------------------------------------------------------------
 # agents — every agents/*.md stem MUST appear here exactly once. The apply

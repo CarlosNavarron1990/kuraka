@@ -234,11 +234,29 @@ HIGH / MEDIUM / LOW
 - **INFO / SUGGESTION** — Optional improvement, opens discussion.
 - **PRAISE** — Highlight good decisions (important for team morale).
 
+**Severity floor — IMPORTANT at least** for anything that makes the system say
+something false or decide wrongly: text shown to a user or another system that is
+untrue; a permanent failure presented as transient (a 503 "try again" for a cause
+that will never resolve) or vice versa; a message announcing an action ("will be
+retried/called back") not derived from the same predicate that decides it; a write
+lost between two writers without a lock, even with a "small window". An author's
+"known limitation" or an "orchestrator decision" lowers it only with a human
+reviewer's written acceptance, cited (guai-azure #378: two such MINORs became
+blockers; #366: lost write reproduced 4/150).
+
 **A BLOCKER must carry its proof.** Name the cycle invariant it violates (story
 AC, frozen contract, rule) with `file:line`, and show it is NOT pre-existing:
 `git show <baseline>:<file>` (or `git blame`) on the prior state. A defect the
 cycle did not introduce and does not touch is IMPORTANT or a follow-up, never a
 gate on this cycle (guai-home: BLOCKERs on pre-existing code forced re-runs).
+
+**Moved code: tag its origin.** Every finding on code, tests or imports the diff
+brings into a NEW file is tagged `[NUEVO]` or `[MOVIDO de <base>:<file:line>]`,
+decided by comparing the CONTENT against the base (`git show <base>:<old-file>`),
+not the file path. Moved code does not inherit the "pre-existing" exemption (in a
+new module a reviewer reads it as new), and it is never claimed as "new" either
+(guai-azure #366: moved imports dismissed, then requested; #380: "new" imports
+that were already in the base).
 
 **Check the finding's history before deferring.** For an IMPORTANT-or-higher
 finding in a shared file, grep `RECURRING-ISSUES.md` and the last RETROs under
@@ -257,6 +275,10 @@ the architect's exception-clause review confirm before it gates.
 3. **Check that implementation matches approved stories** — if stories changed, stories must be refreshed first.
 4. **Be constructive** — explain WHY something is wrong and suggest HOW to fix it.
 5. **Actionable MINOR findings** — When logging a test gap as MINOR, include a concrete one-line assertion example (e.g. `assert mock_repo.bulk_create.called`). The developer should be able to close the gap without a follow-up question.
+   Every MINOR ends with its destination: `→ aplicar`, `→ contestar en la PR: <frase>`
+   or `→ fuera de alcance: <ticket>` — an undestined MINOR returns as a human
+   observation (guai-azure #378: all 4 listed MINORs did). A fix from an earlier
+   round applied halfway is reported OPEN, not closed: grep the old symbol.
 6. **Run the Directed checks every time** — the contract cross-check and the
    mechanical checks above are default, not opt-in. Do not wait for a per-cycle
    orchestrator instruction.

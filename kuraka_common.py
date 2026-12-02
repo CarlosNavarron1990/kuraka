@@ -380,20 +380,20 @@ def adapt_codex_paths(text: str) -> str:
 # project is recorded in its mount manifest (`claude_plan`) and re-read by
 # detect_overrides / every later --update, so it is chosen once per project.
 
-CLAUDE_PLANS = ("max", "pro", "team")
+CLAUDE_PLANS = ("max", "pro", "team", "max-plus")
 DEFAULT_CLAUDE_PLAN = "max"
 _CLAUDE_PLAN: "str | None" = None
 _ROUTING_CACHE: dict = {}
 
 
 def normalize_claude_plan(plan: "str | None") -> "str | None":
-    """'max'/'pro'/'team' (aliases: promax, max5, max20, teams, 20); None if unknown."""
+    """'max'/'pro'/'team'/'max-plus' (aliases: promax, max5, max20, teams, 20, maxplus, max+); None if unknown."""
     if not plan:
         return None
-    v = str(plan).strip().lower().replace(" ", "").replace("-", "").replace("_", "")
+    v = str(plan).strip().lower().replace(" ", "").replace("-", "").replace("_", "").replace("+", "plus")
     aliases = {"max": "max", "promax": "max", "max5": "max", "max20": "max",
                "pro": "pro", "20": "pro", "20usd": "pro",
-               "team": "team", "teams": "team"}
+               "team": "team", "teams": "team", "maxplus": "max-plus"}
     return aliases.get(v)
 
 
@@ -1157,10 +1157,34 @@ def _mirror_claude_skill_copies(skills_root: Path, owned: "set[str] | None" = No
 
 # --- snapshot + cycle archiving (shared by kuraka-backup / kuraka-archive) ---
 
-def snapshot_tree(src: Path, dst: Path) -> int:
+SHRINK_GUARD_BYTES = 2048
+
+
+def _keep_if_shrinking(s: Path, d: Path, rel: Path, keep: "Path | None", kept: "list | None") -> None:
+    """Before a store file is overwritten by a copy under HALF its size, keep the store's version aside.
+    A branch switch with a stash (GitHub Desktop) left the project with an old checkpoint, REQ and
+    telemetry — 3,083 bytes against the 17,188 the store held — and the backup pasted them over it
+    (guai-azure GUAI-3583 FD-41). Git rewrites restored files, so their mtime cannot tell old from new;
+    a store file that halves is the signal. Nothing is refused: both versions survive."""
+    if keep is None or not d.is_file():
+        return
+    try:
+        ds, ss = d.stat().st_size, s.stat().st_size
+    except OSError:
+        return
+    if ds > SHRINK_GUARD_BYTES and ss * 2 < ds:
+        k = keep / rel
+        k.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(d, k)
+        if kept is not None:
+            kept.append((rel.as_posix(), ds, ss))
+
+
+def snapshot_tree(src: Path, dst: Path, keep: "Path | None" = None, kept: "list | None" = None) -> int:
     """Mirror src into dst (copy, overwrite). Returns number of files copied.
     Used to snapshot the project's .claude/project (layer) and docs/process (state)
-    into the central store. No deletes on dst beyond the subtree it owns."""
+    into the central store. No deletes on dst beyond the subtree it owns. With `keep`,
+    a store file about to shrink below half is copied there first (and listed in `kept`)."""
     if not src.is_dir():
         return 0
     n = 0
@@ -1170,12 +1194,13 @@ def snapshot_tree(src: Path, dst: Path) -> int:
         rel = s.relative_to(src)
         d = dst / rel
         d.parent.mkdir(parents=True, exist_ok=True)
+        _keep_if_shrinking(s, d, rel, keep, kept)
         shutil.copy2(s, d)
         n += 1
     return n
 
 
-def snapshot_tree_incremental(src: Path, dst: Path) -> int:
+def snapshot_tree_incremental(src: Path, dst: Path, keep: "Path | None" = None, kept: "list | None" = None) -> int:
     """Like snapshot_tree, but copies only files that are missing or changed
     (size/mtime pre-check, then bytes) — cheap enough to run from a hook after
     every subagent. Never deletes anything in dst. Returns files copied."""
@@ -1193,6 +1218,7 @@ def snapshot_tree_incremental(src: Path, dst: Path) -> int:
                                                  or s.read_bytes() == d.read_bytes()):
                     continue
             d.parent.mkdir(parents=True, exist_ok=True)
+            _keep_if_shrinking(s, d, s.relative_to(src), keep, kept)
             shutil.copy2(s, d)
             n += 1
         except OSError:

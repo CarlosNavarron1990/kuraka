@@ -105,6 +105,13 @@ migrations vs SQL seeds) that the generic checklist won't flag.
 
 - [ ] Bulk UPDATE in migration → FLAG if table > 50K rows (blocks deploy).
 - [ ] Suggest: batch the update in chunks in a separate script.
+- [ ] **Count-then-act guards lock BEFORE counting.** A migration (upgrade or
+  downgrade) that decides with a COUNT and then alters/deletes takes the table
+  lock (`LOCK TABLE … ACCESS EXCLUSIVE` or the engine's equivalent) before the
+  count. Reproduce with two sessions an UPDATE/INSERT slipped between count and
+  action; without the lock it is HIGH. An earlier migration cited as "the
+  pattern" is attacked the same way before being copied (editorial C16 MIG-1
+  HIGH: the copied guard of an earlier migration carried the gap).
 
 ### Downgrade
 

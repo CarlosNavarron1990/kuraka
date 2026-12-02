@@ -461,3 +461,31 @@ def test_foreground_run_and_its_stop_are_one_invocation():
         (run,) = kc.hook_runs(order)
         assert run["total_tokens"] == 49674 and run["agent"] == "code-reviewer"
         assert run["lost"] is False and run["partial"] is False
+
+
+def test_a_store_file_that_shrinks_below_half_is_kept_aside_before_the_overwrite(tmp_path):
+    """guai-azure GUAI-3583: a stash left an old 3 KB checkpoint and the backup pasted it over 17 KB."""
+    src, dst, keep = tmp_path / "proj", tmp_path / "store", tmp_path / "keep"
+    (src / "checkpoints").mkdir(parents=True)
+    (dst / "checkpoints").mkdir(parents=True)
+    (dst / "checkpoints" / "CP.json").write_text("x" * 17188)
+    (src / "checkpoints" / "CP.json").write_text("y" * 3083)
+    (dst / "REQ.md").write_text("a" * 5000)
+    (src / "REQ.md").write_text("b" * 4000)                  # a normal edit: no copy kept
+    kept: list = []
+    kc.snapshot_tree(src, dst, keep=keep, kept=kept)
+    assert (dst / "checkpoints" / "CP.json").read_text() == "y" * 3083
+    assert (keep / "checkpoints" / "CP.json").read_text() == "x" * 17188
+    assert kept == [("checkpoints/CP.json", 17188, 3083)] and not (keep / "REQ.md").exists()
+    (src / "checkpoints" / "CP.json").write_text("z" * 10)
+    kept2: list = []
+    kc.snapshot_tree_incremental(src, dst, keep=tmp_path / "keep2", kept=kept2)
+    assert kept2 == [("checkpoints/CP.json", 3083, 10)]
+
+
+def test_the_max_plus_plan_moves_the_builders_one_tier_up():
+    """possuite copied 11 whole agents to change their model line."""
+    assert kc.normalize_claude_plan("max+") == kc.normalize_claude_plan("maxplus") == "max-plus"
+    m = kc.claude_plan_models(VAULT, "max-plus")
+    assert m == {"frontier": "fable", "heavy": "opus", "balanced": "opus", "fast": "sonnet"}
+    assert not kc.claude_plan_is_identity(VAULT, "max-plus")

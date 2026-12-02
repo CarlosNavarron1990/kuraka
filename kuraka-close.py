@@ -55,6 +55,7 @@ def _read_json(p: Path) -> dict:
         return {}
 
 
+DEMANDS_SINCE = (1, 3, 0)   # suite version from which kuraka-close demands the rescued protections
 UI_EXT = (".tsx", ".jsx", ".vue", ".svelte", ".html", ".css", ".scss")
 NOT_UI = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/e2e/|/__tests__/|/tests?/|/__mocks__/)")
 
@@ -390,9 +391,19 @@ def main() -> int:
         reviews_dir = root / docs_root / "reviews"
         did = lambda agent: ran.get(agent, 0) > 0 or (reviews_dir / f"{req}-{agent}.md").is_file()  # noqa: E731
 
+        # a cycle opened before these demands existed is judged by the rules it started with
+        ver = str(pre.get("suite_version") or "")
+        try:
+            strict = tuple(int(x) for x in ver.split(".")[:3]) >= DEMANDS_SINCE
+        except ValueError:
+            strict = True                       # unknown version: apply them
+
         def demand(ok: bool, waiver: str, flag: str, msg: str, fine: str) -> None:
             if ok:
                 oks.append(fine)
+            elif not strict:
+                warns.append(f"Directo: {msg} (el ciclo empezó con la suite {ver}: exigido desde "
+                             f"{'.'.join(map(str, DEMANDS_SINCE))})")
             elif waiver.strip():
                 warns.append(f"Directo: {msg} — aceptado: {waiver.strip()}")
             else:
@@ -418,6 +429,10 @@ def main() -> int:
                 demand(did("architect-reviewer"), args.sin_diseno, "--sin-diseno",
                        f"{why} sin revisión de diseño antes del código (`architect-reviewer` sobre el REQ)",
                        f"diseño revisado antes del código ({why})")
+        third = sorted(f.name for f in reviews_dir.glob(f"{req}-*-r[3-9].md")) if reviews_dir.is_dir() else []
+        if third:
+            warns.append(f"Directo: {len(third)} revisión(es) en una tercera ronda o más ({third[0]}): el tope es dos; "
+                         "lo abierto tras la segunda lo decide el usuario")
         lines = measured.get("lineas_ciclo") if measured else None
         if isinstance(lines, int) and lines > 2000:
             warns.append(f"Directo: el ciclo sumó {lines} líneas (tope 2000): partilo antes del código la próxima vez")

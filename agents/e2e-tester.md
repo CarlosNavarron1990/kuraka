@@ -181,6 +181,12 @@ profile; never hardcode another project's conventions.
     RECORRIDO table from the test plan per `recorrido-e2e` (UI + backend
     re-fetch per step, isolated stack first). No table → `RECORRIDO SIN TABLA`.
     A FAIL goes back to Phase 4; you re-run the SAME spec, never a new one.
+21. **No spec handed back unrun.** Every new or changed spec is run ISOLATED
+    before hand-back, with the command and pass count pasted. If it could not be
+    run, the report's first line is `NO EJECUTADA: <spec> · <motivo>`. An
+    assertion about a screen the cycle did not touch cites the component body
+    (`file:line` of when the text appears: on load, on submit, on return) or is
+    marked `[SIN VERIFICAR]` (editorial C13: spec 3/3 red in isolation, 91K fix-run).
 
 > Long E2E gates are run by the ORCHESTRATOR in foreground — do NOT background
 > `npm run e2e` inside a subagent (its turn ends without the result). Probe and

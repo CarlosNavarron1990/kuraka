@@ -775,7 +775,7 @@ def main() -> int:
 
     args_list = sys.argv[1:]
     if any(arg in ("-h", "--help") for arg in args_list):
-        print("Usage: python3 kuraka-mount.py [target_dir] [--target claude|antigravity|cursor|codex] [--plan max|pro|team] [--update]")
+        print("Usage: python3 kuraka-mount.py [target_dir] [--target claude|antigravity|cursor|codex] [--plan max|pro|team|max-plus] [--update]")
         print("Mount Kuraka framework artifacts into a consumer project.")
         print("")
         print("  --update / -u / update   Framework-only refresh: updates agents, skills,")
@@ -791,11 +791,12 @@ def main() -> int:
         print("                           Restart the session afterwards to re-register")
         print("                           agents/skills/hooks.")
         print("")
-        print("  --plan max|pro|team      Claude account plan (claude target only). Picks the")
+        print("  --plan max|pro|team|max-plus  Claude account plan (claude target only). Picks the")
         print("                           model column of MODEL-ROUTING.yaml claude_plans:")
         print("                             max  = Claude Max: Fable gates, Opus judgment")
         print("                             pro  = Claude Pro ($20): Sonnet ceiling, Haiku fast")
         print("                             team = Claude Team standard seat (= pro)")
+        print("                             max-plus = Claude Max, one tier up: Opus builds, Sonnet fast")
         print("                           Precedence: --plan > $KURAKA_CLAUDE_PLAN > the plan")
         print("                           this project was last mounted with > TTY question > max.")
         print("                           Recorded in .claude/.kuraka-mount-manifest.json.")
@@ -950,7 +951,7 @@ def main() -> int:
     # Claude account plan -> model column (MODEL-ROUTING.yaml claude_plans).
     if target_env == "claude":
         if plan_arg and not kc.normalize_claude_plan(plan_arg):
-            print(f"❌ ERROR: --plan desconocido '{plan_arg}' (usa max | pro | team)", file=sys.stderr)
+            print(f"❌ ERROR: --plan desconocido '{plan_arg}' (usa max | pro | team | max-plus)", file=sys.stderr)
             return 1
         prev_plan = kc.manifest_claude_plan(target)
         plan = (kc.normalize_claude_plan(plan_arg)
@@ -962,11 +963,12 @@ def main() -> int:
             print("   1) max   — Claude Max: Fable en los gates, Opus en juicio/arquitectura")
             print("   2) pro   — Claude Pro ($20): Sonnet como techo, Haiku en lo mecánico")
             print("   3) team  — Claude Team (asiento estándar): igual que pro")
+            print("   4) max-plus — Claude Max con margen: Opus escribe el código, Sonnet lo mecánico")
             try:
                 ans = input(f"   [Enter = {default}] > ").strip().lower()
             except EOFError:
                 ans = ""
-            plan = kc.normalize_claude_plan({"1": "max", "2": "pro", "3": "team"}.get(ans, ans))
+            plan = kc.normalize_claude_plan({"1": "max", "2": "pro", "3": "team", "4": "max-plus"}.get(ans, ans))
             if ans and not plan:
                 print(f"   ⚠ opción '{ans}' no reconocida → {default}")
             plan = plan or default

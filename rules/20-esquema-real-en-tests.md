@@ -1,32 +1,36 @@
-# Regla 20 — El esquema de los tests se DERIVA, nunca se declara
+# Regla 20 — Lo que los tests ejercitan se DERIVA del sistema real, nunca se declara
 
-> Propuesta en RETRO-REQ-20260825-registro-cliente-roto (§6); aplicada en la
-> Phase 7 de REQ-20260825-mascotas-del-usuario (2026-08-29).
+> Propuesta en RETRO-REQ-20260825-registro-cliente-roto de PetSuite (§6); aplicada
+> en REQ-20260825-mascotas-del-usuario (2026-08-29). Generalizada en el harvest
+> 2026-12 (estimator-v2 FD-4: la versión anterior imponía rutas de PetSuite a todo
+> proyecto; possuite FD-8: un fake de Redis que «pasaba» con el login roto).
 
-Motivada por tres defectos que sobrevivieron a suites 100% verdes
-(REQ-20260822/REQ-20260825): `user_device_tokens` inexistente en produccion,
-`tenants.is_active` inventado por un fixture, y un token falso que ningun test
-ejercitaba. Mecanismo comun: phpunit corre en sqlite `:memory:` y los tests
-creaban su esquema a mano — el test y el codigo compartian la misma
-alucinacion.
+Motivada por defectos que sobrevivieron a suites 100 % verdes: una tabla
+inexistente en producción, una columna inventada por un fixture y un token falso
+que ningún test ejercitaba (PetSuite); un refresh que respondía 503 con la suite
+en verde porque seis fakes de `eval` devolvían lo esperado (possuite RT-1).
+Mecanismo común: el test y el código compartían la misma alucinación.
 
-1. **PROHIBIDO `Schema::create` en tests fuera de
-   `tests/Support/RealSchemaFixtures.php`.** Todo test que necesite una tabla
-   la pide al helper; si falta, se ANADE AL HELPER derivandola del dump
-   (`petsuite_backup.sql`) o, si el dump no la trae, de la migracion
-   versionada — documentando la fuente en el docblock.
-   **Gate (Phase 5, code-reviewer)**: `grep -rn "Schema::create" tests/` solo
-   puede matchear dentro de `RealSchemaFixtures.php`. Fuera = IMPORTANT.
-2. Toda columna NUEVA que el codigo del ciclo referencie se verifica contra el
-   esquema real (dump + migraciones versionadas) en Phase 3, con el comando
-   pegado en el freeze. "El fixture la tiene" NO es evidencia: el fixture es
-   un derivado, no la fuente.
-3. La fixture hereda el retraso del dump (`client_vet_affiliations` no estaba;
-   se derivo de la migracion `2026_08_08_000001`). Cuando el dump se
-   actualice, auditar `RealSchemaFixtures` contra el (tarea de la Phase 6.7).
-4. **LIMITE ASUMIDO**: sqlite no es MariaDB (tipos, collations, defaults,
-   validacion de ENUM — evidencia nueva de REQ-20260825-mascotas: un
-   `source: 'app_explicit'` fuera del ENUM habria pasado en sqlite y fallado
-   en MariaDB strict). Esta regla NO cubre esa clase de defectos. El cierre
-   real es un job de CI que corra la suite contra la MariaDB del compose —
-   REQ propio, pendiente.
+1. **El esquema de los tests sale de UN helper del proyecto**, declarado en su
+   capa (`.claude/project/conventions/`), que lo deriva del esquema real (dump o
+   migraciones versionadas, con la fuente en su docstring). Ningún test crea
+   tablas a mano fuera de ese helper; si falta una, se añade AL HELPER.
+   *Ejemplo:* PetSuite — `tests/Support/RealSchemaFixtures.php` derivado de
+   `petsuite_backup.sql`; ningún `Schema::create` fuera de él.
+   **Gate (code-reviewer):** el grep de creación de esquema del stack
+   (`Schema::create`, `CREATE TABLE`, `Base.metadata.create_all`, …) en `tests/`
+   solo puede caer dentro del helper. Fuera = IMPORTANT.
+2. Toda columna NUEVA que el código del ciclo referencie se verifica contra el
+   esquema real (dump + migraciones) antes de usarla, con el comando pegado.
+   «El fixture la tiene» NO es evidencia: el fixture es un derivado.
+3. El helper hereda el retraso del dump: cuando el dump se actualice, se audita
+   el helper contra él.
+4. **Código que corre en OTRO motor se prueba contra el motor real**: un script
+   Lua de Redis, SQL crudo, una función o trigger de la base, un shell
+   embebido. Un fake cuyo `eval`/`execute` devuelve lo esperado solo prueba al
+   fake. Detector para el code-reviewer: `grep -rn "def eval(\|def execute("`
+   en los fakes de tests — cada hit nombra el test gemelo que corre contra el
+   motor real (contenedor del compose), o es IMPORTANT.
+5. **LÍMITE ASUMIDO**: una base en memoria no es la de producción (tipos,
+   collations, defaults, ENUM estricto). Esta regla no cubre esa clase de
+   defectos; el cierre real es correr la suite contra el motor del compose.

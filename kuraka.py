@@ -6,7 +6,7 @@ Python mirror of the bash `kuraka` dispatcher, for environments without bash
 behaviour matches. Resolve the vault from $KURAKA_VAULT or this file's own dir.
 
   kuraka mount [dir]                       mount/update Kuraka into dir (Claude Code)
-  kuraka mount --plan max|pro|team [dir]   Claude account plan → agent models
+  kuraka mount --plan max|pro|team|max-plus [dir]   Claude account plan → agent models
   kuraka mount --target codex|cursor|antigravity [dir]
   kuraka init  [dir]                       one-shot install (inspect+config+skeleton+mount+register)
   kuraka update                            update the framework in the project above CWD

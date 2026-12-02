@@ -481,7 +481,8 @@ re-pegado**. El run de remediación dio **8.871 tokens por tool-use** frente a
    `/cliente/auth/register`; ajustar AC3 y AC14 en consecuencia").
 3. La instrucción "NO releer el resto del paquete; el resto del ciclo no cambió".
 
-Target: **30–50K tokens** por re-run (vs 120–170K con contexto completo).
+Target: **60–90K tokens** por re-run (vs 120–170K con contexto completo). El piso lo fija el arranque
+del agente, no su trabajo: tres re-runs mínimos de 1 tool use midieron 70–76K (estimator-v2 S04/S05/S07).
 
 *(T10.b/T10.c — 1.1.0 harvest P5, restaurados 2026-11; se perdieron en la
 reescritura del 2026-08-12.)*
@@ -491,13 +492,13 @@ solo es barato si es **textual y acotado** (renombrar, ajustar una AC, corregir
 una ruta). Generar código/config **normativo nuevo** (un bloque copy-this, una
 migración, un snippet de wiring) tiene presupuesto de run completo aunque llegue
 como "fix". Lotes mixtos se parten en dos runs (uno textual T10, uno generativo
-normal) — un "delta" mixto costó 281K contra un target de 30–50K.
+normal) — un "delta" mixto costó 281K contra un target de 60–90K.
 
 **T10.c — tiers de presupuesto:**
 
 | Tier | Alcance | Target |
 |------|---------|--------|
-| T10-S | 1 archivo, ≤3 edits textuales | 30–50K |
+| T10-S | 1 archivo, ≤3 edits textuales | 60–90K |
 | T10-M | ≤3 archivos, ≤10 findings | 90–130K |
 | T10-L | >3 archivos o cambio de contrato | T10 NO aplica — re-run de fase |
 

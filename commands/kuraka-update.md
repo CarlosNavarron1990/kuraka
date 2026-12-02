@@ -28,6 +28,19 @@ not edited in place), report them to the user and ask whether to continue
 before re-mounting — `rsync --update` would overwrite them if the vault copy
 is newer.
 
+Then check for a cycle in flight:
+```bash
+python3 "${KURAKA_VAULT:-$HOME/kuraka}/kuraka-close.py" . --list 2>/dev/null; ls .claude/directo/*.json 2>/dev/null
+```
+If a cycle is open (listed as open, or a `.claude/directo/<REQ>.json` with
+`"status": "active"`), tell the user BEFORE mounting: the new phases, rules and
+close checks the update brings apply **from the next cycle**; the open one is
+judged by the rules it started with. After the mount, write one line in that
+cycle's REQ (`## Estado`): `Kuraka actualizado a <version> a mitad del ciclo —
+lo nuevo aplica desde el próximo`. (possuite REQ-20261111: rules 20–23 and
+phase 3.95 arrived mid-cycle and the close judged a phase that did not exist
+when it was due.)
+
 ### 2. Resolve the vault, find the project root, and mount
 
 Run this block exactly. It resolves the vault from `$KURAKA_VAULT`
