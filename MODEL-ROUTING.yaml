@@ -147,6 +147,7 @@ agents:
   deploy-diagnostician:        heavy
   provider-contract-validator: heavy
   sentry-resolver:             heavy
+  migration-reviewer:          heavy   # from fast (2026-12-02): a bad migration loses data (editorial C16 MIG-1)
 
   # balanced — implementation + balanced authoring
   backend-developer:           balanced
@@ -154,11 +155,12 @@ agents:
   story-refiner:               balanced
   test-engineer:               balanced
   pr-writer:                   balanced
+  # moved from fast (2026-12-02): the tier follows what an error costs, not the verb —
+  # walking screens decides whether a change works; a bad migration loses data (editorial C16 MIG-1)
+  e2e-tester:                  balanced
 
   # fast — mechanical / deterministic / high-volume
   deployment-verifier:         fast
-  e2e-tester:                  fast
   jira-ticket-sync:            fast
-  migration-reviewer:          fast
   migration-deployability:     balanced
   pattern-detector:            fast

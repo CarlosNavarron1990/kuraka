@@ -313,14 +313,16 @@ def check_session(rep: Report) -> None:
         rep.add("sesion", OK, f"sesión liviana (~{ctx // 1000}K de contexto)")
 
 
-CUT_SESSION_TOKENS = 500_000   # default; `workflow.corte_contexto` in kuraka.config.yaml overrides it
+CUT_SESSION_TOKENS = 500_000   # legacy constant; the cut is CUT_FRACTION of the session model's window
+CUT_FRACTION = 0.6              # 600K on the 1M models; 120K on a 200K one, under Claude Code's auto-compaction
 
 
-def cut_tokens(root: Path) -> int:
+def cut_tokens(root: Path, model: str = "") -> int:
     """Context at which a session is cut. Our COST rule, not the model's window: each turn re-reads the whole
     context, but every new session also pays ~70–170K to re-orient and loses the why of earlier decisions.
-    300K cut editorial C21 into 7 relay sessions (one spent US$ 3.85 in 9 turns just to launch the review);
-    500K by default, configurable, and only at a stage boundary (the skill says where)."""
+    300K cut editorial C21 into 7 relay sessions (one spent US$ 3.85 in 9 turns just to launch the review),
+    while a turn at 500K costs ~US$ 0.10 on Opus 5.5: a restart pays only if 50+ turns remain. Default
+    CUT_FRACTION of the session model's window; `workflow.corte_contexto` pins it; only at a stage boundary."""
     try:
         text = (root / "kuraka.config.yaml").read_text(encoding="utf-8", errors="ignore")
         m = re.search(r"^\s*corte_contexto:\s*[\"']?(\d[\d_]*)", text, re.M)
@@ -328,7 +330,7 @@ def cut_tokens(root: Path) -> int:
             return max(100_000, int(m.group(1).replace("_", "")))
     except OSError:
         pass
-    return CUT_SESSION_TOKENS
+    return int(CUT_FRACTION * kc.model_window(model))
 
 
 def check_continuation(root: Path, req: str, rep: Report, allow: bool) -> None:
@@ -343,8 +345,9 @@ def check_continuation(root: Path, req: str, rep: Report, allow: bool) -> None:
         return
     if not sid or sid not in (prev.get("sessions") or []):
         return
-    ctx, _ = kc.session_context(kc.session_transcripts([sid]))
-    if ctx < cut_tokens(root):
+    paths = kc.session_transcripts([sid])
+    ctx, _ = kc.session_context(paths)
+    if ctx < cut_tokens(root, kc.session_model(paths)):
         return
     msg = f"esta es la MISMA sesión que ya llevaba el ciclo (~{ctx // 1000}K de contexto): continuar acá no corta nada"
     if allow:

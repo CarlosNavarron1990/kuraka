@@ -41,9 +41,17 @@ que con la N = la integración funcionó.
   - Skill: un HIGH que reaparece en el mismo archivo en la ronda 2 es un problema de diseño — se para y se propone
     rediseñar ese componente (C21: el lector de Excel sumó un HIGH nuevo en cada ronda). Un revisor que muere por el
     límite de uso de Fable se relanza UNA vez en Opus y queda escrito (C21 r3 se lanzó dos veces).
-  - **Corte de contexto configurable** (`workflow.corte_contexto`, 500K por defecto, antes 300K fijo) y solo entre
-    etapas: C21 se partió en 7 sesiones cortadas a 175–250K y cada una pagó 70–170K por reorientarse. El panel lee
-    el mismo valor y muestra la marca `revision`.
+  - **Corte de contexto según el modelo**: 60 % de la ventana del modelo de la sesión (`kuraka_common.model_window`:
+    1M para Fable/Mythos, los 5.x y Opus/Sonnet 4.6+; 200K para Haiku 4.5 y anteriores) → 600K en los actuales,
+    antes 300K fijo; `workflow.corte_contexto` lo fija. Solo entre etapas. Cuenta de C21: un turno a 500K cuesta
+    ~US$ 0,10 en Opus 5.5 y una sesión nueva ~US$ 3–4 en reorientarse, así que cortar solo paga si quedan 50+ turnos;
+    C21 se partió en 7 sesiones cortadas a 175–250K. El relevo registra contexto y modelo de cada sesión y avisa si
+    cortó por debajo del 80 % del corte; el GATES guarda `context_cut` y `session_model`; el panel muestra
+    «contexto X de Y · modelo» y la marca `revision`.
+  - **Modelo según lo que cuesta un error** (aprobado por el usuario): `migration-reviewer` fast → heavy (Haiku → Opus:
+    una migración mala pierde datos, editorial C16 MIG-1) y `e2e-tester` fast → balanced (Haiku → Sonnet: decide si
+    una pantalla funciona). Las sesiones del relevo, que escriben el código, van fijas en Opus
+    (`workflow.relevo_modelo`), no en el modelo por defecto de la cuenta.
 
 ---
 

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -220,6 +221,40 @@ def estado_signature(root: Path, req: str) -> str:
         return ""
 
 
+DEFAULT_RELAY_MODEL = "opus"   # the relay WRITES the code: never the account default (Sonnet writes worse code,
+                                # Fable costs twice as much for a builder) — 2026-12-02
+
+
+def _cut(root: Path, model: str) -> int:
+    spec = importlib.util.spec_from_file_location("kuraka_preflight_r", HERE / "kuraka-preflight.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.cut_tokens(root, model)
+
+
+def relay_model(root: Path, asked: str = "") -> str:
+    if asked:
+        return asked
+    try:
+        text = (root / "kuraka.config.yaml").read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r"^\s*relevo_modelo:\s*[\"']?([\w.\-\[\]]+)", text, re.M)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return DEFAULT_RELAY_MODEL
+
+
+def session_footprint(session: str) -> dict:
+    """Context the session ended at, and its model — what tells whether it cut where it should."""
+    if not session:
+        return {}
+    paths = kc.session_transcripts([session])
+    ctx, _ = kc.session_context(paths)
+    model = kc.session_model(paths)
+    return {"ctx": ctx, "model": model} if ctx else {}
+
+
 def permissions(root: Path) -> dict:
     allow = list(ALLOW)
     try:
@@ -328,8 +363,14 @@ def relay(root: Path, req: str, max_sessions: int, model: str, tag: str = "",
             say(f"▶ sesión {n} de {req} (log: {log})")
             res = run_session(root, req, model, log, env_extra)
             h = _read(hp)
-            _append(history_path(root, req), {"n": n, "at": _now(), **res, "siguiente": h.get("siguiente", ""),
+            foot = session_footprint(str(res.get("session") or ""))
+            _append(history_path(root, req), {"n": n, "at": _now(), **res, **foot, "siguiente": h.get("siguiente", ""),
                                               "motivo": h.get("motivo", "")})
+            if h.get("siguiente") == "continuar" and foot.get("ctx"):
+                cut = _cut(root, foot.get("model", ""))
+                if foot["ctx"] < 0.8 * cut:
+                    say(f"  ⚠ cortó a {foot['ctx'] // 1000}K, debajo del corte de {cut // 1000}K: cada sesión nueva "
+                        "paga 70–170K por reorientarse — el skill pide cortar solo al llegar al corte")
             cost = f" · US$ {res['cost_usd']:.2f}" if isinstance(res.get("cost_usd"), (int, float)) else ""
             say(f"  terminó en {int(res['seconds'] // 60)} min{cost} → {h.get('siguiente') or 'sin relevo'}"
                 + (f": {h.get('motivo')}" if h.get("motivo") else ""))
@@ -477,7 +518,7 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--req")
     ap.add_argument("--partes", default="", help="REQs separados por coma: una parte por ciclo")
     ap.add_argument("--max-sesiones", type=int, default=8)
-    ap.add_argument("--modelo", default="", help="modelo de las sesiones (por defecto el de la cuenta)")
+    ap.add_argument("--modelo", default="", help="modelo de las sesiones (por defecto workflow.relevo_modelo, o opus)")
     ap.add_argument("--marcar", choices=NEXT, help="lo usa la sesión de relevo al terminar")
     ap.add_argument("--motivo", default="")
     ap.add_argument("--pendiente", action="append", default=[], help="pregunta para el usuario (repetible)")
@@ -501,10 +542,10 @@ def main(argv: "list[str] | None" = None) -> int:
         return marcar(root, a.req, a.marcar, a.motivo, a.pendiente)
     parts = [p.strip() for p in a.partes.split(",") if p.strip()]
     if parts:
-        return run_parts(root, parts, a.max_sesiones, a.modelo)
+        return run_parts(root, parts, a.max_sesiones, relay_model(root, a.modelo))
     if not a.req:
         ap.error("falta --req o --partes")
-    state, info = relay(root, a.req, a.max_sesiones, a.modelo)
+    state, info = relay(root, a.req, a.max_sesiones, relay_model(root, a.modelo))
     return report({a.req: (state, info, root)})
 
 

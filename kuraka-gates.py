@@ -276,9 +276,11 @@ def main(argv: "list[str] | None" = None) -> int:
     # stable: cheap gates first, then the fast test gate, the suites last
     todo.sort(key=lambda g: 2 if g[0].endswith(".test_cmd") else 1 if g[0] == "workflow.smoke_cmd" else 0)
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
-    ctx = kc.session_context(kc.session_transcripts([sid]))[0] if sid else 0
+    tpaths = kc.session_transcripts([sid]) if sid else []
+    ctx = kc.session_context(tpaths)[0] if sid else 0
+    smodel = kc.session_model(tpaths) if sid else ""
     slow = slowest_suite(pre, root)
-    cut = pre.cut_tokens(root)
+    cut = pre.cut_tokens(root, smodel)
     has_suite = any(n.endswith(".test_cmd") for n, _ in todo)
 
     def hold_for(gate: str) -> str:
@@ -395,6 +397,9 @@ def main(argv: "list[str] | None" = None) -> int:
         record["lecciones_tardias"] = [n for n, _ in late]
     if ctx:
         record["context_tokens"] = ctx
+        record["context_cut"] = cut
+        if smodel:
+            record["session_model"] = smodel
     out_p = gates_path(root, a.req)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -422,7 +427,7 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"✂  Cortá acá: anotá `## Estado` en el REQ; la sesión nueva lanza esta misma corrida. {cut_how(root, a.req)}")
         return 1
     if ctx >= cut:
-        print(f"✂  la sesión carga ~{ctx // 1000}K tokens y cada turno los relee. "
+        print(f"✂  la sesión carga ~{ctx // 1000}K tokens (corte {cut // 1000}K{' · ' + smodel if smodel else ''}) y cada turno los relee. "
               + ("Buen punto de corte: " if green else "Cortá YA, antes de arreglar el rojo (queda en este registro y en su log): ")
               + f"anotá en el REQ qué sigue (`## Estado`). {cut_how(root, a.req)}")
     return 0 if green else 1

@@ -1,7 +1,7 @@
 ---
 name: migration-reviewer
 description: "Database migration reviewer. Conditional agent — only invoked when the cycle includes DB migrations. Validates zero-downtime patterns, CONCURRENTLY for indexes, expand-contract for renames, and safe defaults."
-model: haiku
+model: opus
 disallowedTools: Write, Edit, NotebookEdit
 maxTurns: 50
 color: gray

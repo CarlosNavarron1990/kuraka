@@ -1730,6 +1730,44 @@ def session_context(paths: "list[Path]") -> "tuple[int, int]":
     return last, len(seen)
 
 
+_MODEL_RE = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d+))?")
+WIDE_WINDOW, NARROW_WINDOW = 1_000_000, 200_000
+
+
+def model_window(model: str) -> int:
+    """Context window of a Claude model id (`claude-opus-5-5`, `claude-haiku-4-5`…). 1M for Fable / Mythos,
+    every 5.x and the 4.6+ Opus/Sonnet; 200K for older ones (Haiku 4.5 included). Unknown → 1M: the cut is a
+    fraction of it and the project can pin it with `workflow.corte_contexto`."""
+    m = _MODEL_RE.search(str(model or "").lower())
+    if not m:
+        return WIDE_WINDOW
+    family, major, minor = m.group(1), int(m.group(2)), int(m.group(3) or 0)
+    if family in ("fable", "mythos") or major >= 5 or (major == 4 and minor >= 6 and family != "haiku"):
+        return WIDE_WINDOW
+    return NARROW_WINDOW
+
+
+def session_model(paths: "list[Path]") -> str:
+    """Model of the LAST assistant turn of a session transcript ('' if none)."""
+    model = ""
+    for p in paths:
+        try:
+            fh = p.open(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                if '"model"' not in line:
+                    continue
+                try:
+                    msg = json.loads(line).get("message")
+                except Exception:
+                    continue
+                if isinstance(msg, dict) and msg.get("model") and msg.get("role") == "assistant":
+                    model = str(msg["model"])
+    return model
+
+
 REVIEW_BLOCKING_RE = re.compile(r"\|\s*(?:\*\*)?(BLOCKER|CRITICAL)\b")
 REVIEW_AGENTS = ("code-reviewer", "security-reviewer", "migration-reviewer", "architect-reviewer")
 

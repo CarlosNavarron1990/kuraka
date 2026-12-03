@@ -1,7 +1,7 @@
 ---
 name: e2e-tester
 description: "End-to-end tester agent. Writes Playwright tests for critical user flows. Runs after unit/integration tests. Only tests the golden path — not exhaustive coverage."
-model: haiku
+model: sonnet
 maxTurns: 80
 skills: [generate-e2e-tests, recorrido-e2e]
 color: cyan

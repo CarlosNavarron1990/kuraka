@@ -412,8 +412,10 @@ session knows. The LAST thing you do is mark what comes next:
 python3 "${KURAKA_VAULT}/kuraka-relevo.py" <project-root> --req <REQ> --marcar <continuar|revision|usuario|listo> --motivo "<una línea>" [--pendiente "<pregunta>"]...
 ```
 
-- `continuar` — the gates printed `✂`: the session is past the project's cut
-  (`workflow.corte_contexto`, 500K by default). Cut ONLY at a stage boundary —
+- `continuar` — the gates printed `✂`: the session is past its cut — 60% of
+  its model's window (600K on the 1M models; `workflow.corte_contexto` pins
+  it). A turn at 500K costs ~US$ 0.10 on Opus and a new session ~US$ 3–4 to
+  re-orient: cutting early is the expensive choice. Cut ONLY at a stage boundary —
   a layer finished, the pre-review gates green, the review's fixes applied —
   never between a review and its fixes, and never "for a clean session" below
   the cut: every new session pays 70–170K to re-orient and loses the why of

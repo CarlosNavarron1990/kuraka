@@ -310,9 +310,12 @@ workflow:
   # max_lineas_ciclo: 2000
 
   # Optional. Context (tokens) at which a Directo session is cut and the relay
-  # continues in a fresh one. A cost rule, not the model's window; cuts happen
-  # only at a stage boundary. Default 500000.
-  # corte_contexto: 500000
+  # continues in a fresh one; cuts happen only at a stage boundary. Default:
+  # 60% of the session model's window (600000 on the 1M models).
+  # corte_contexto: 600000
+
+  # Optional. Model of the relay sessions (they write the code). Default opus.
+  # relevo_modelo: opus
 
   # Optional. Seconds ONE gate command may take (kuraka-preflight's baseline and
   # kuraka-gates). Set it when the full suite takes longer than 15 minutes —

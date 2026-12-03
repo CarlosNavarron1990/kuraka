@@ -11,7 +11,16 @@ const PANE = 'kuraka'
 const POLL_MS = 3000
 const SP = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const MASCOT = [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  ']
-const CUT = 500_000   // default; kuraka.config.yaml `workflow.corte_contexto` overrides it (mem.cut)
+const CUT = 600_000   // = 60% of a 1M window; the session model's window sets it, `workflow.corte_contexto` pins it
+
+// Ventana de contexto de un modelo (igual que kuraka_common.model_window): 1M para Fable/Mythos, los 5.x y los
+// Opus/Sonnet 4.6+; 200K para los anteriores (Haiku 4.5 incluido).
+function modelWindow(model: string): number {
+  const m = /claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(String(model || '').toLowerCase())
+  if (!m) return 1_000_000
+  const fam = m[1], major = Number(m[2]), minor = Number(m[3] || 0)
+  return fam === 'fable' || fam === 'mythos' || major >= 5 || (major === 4 && minor >= 6 && fam !== 'haiku') ? 1_000_000 : 200_000
+}
 
 const snapAtom = atom({ plugin: 'kuraka-panel', key: 'snap' } as const, null, { shape: 'snap-3' })
 const frameAtom = atom({ plugin: 'kuraka-panel', key: 'frame' } as const, 0)
@@ -59,7 +68,9 @@ async function lastContext($: E, file: string): Promise<number> {
     const l = lines[k]
     if (!l || !l.includes('"usage"')) continue
     try {
-      const u = JSON.parse(l)?.message?.usage
+      const msg = JSON.parse(l)?.message
+      const u = msg?.usage
+      if (msg?.model) mem.model = String(msg.model)
       if (u) return (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)
     } catch { /* línea cortada por el rango */ }
   }
@@ -122,7 +133,7 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   if (!decls.length) return null
   const cfg = await text($, `${root}/kuraka.config.yaml`)
   const cutCfg = cfg.match(/corte_contexto:\s*["']?(\d[\d_]*)/)?.[1]
-  mem.cut = cutCfg ? Math.max(100_000, Number(cutCfg.replace(/_/g, ''))) : CUT
+  mem.cutCfg = cutCfg ? Math.max(100_000, Number(cutCfg.replace(/_/g, ''))) : 0
   const docs = `${root}/${(cfg.match(/docs_process_root:\s*["']?([^"'\s#]+)/)?.[1] || 'docs/process').replace(/\/$/, '')}`
   const loaded = await Promise.all(decls.map(async e => ({ e, d: await json($, `${dir}/${e.name}`) })))
   const byTime = [...loaded].sort((a, b) => b.e.mtimeMs - a.e.mtimeMs)
@@ -179,6 +190,9 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
     if (cur) relayCtx = await ctxOf(cur.name.slice(0, -6), false)
   }
   const mainCtx = await ctxOf(mainSid, false)
+  // el corte: el que fija el proyecto, o el 60% de la ventana del modelo de la sesión que se mira (la última leída)
+  mem.window = modelWindow(mem.model)
+  mem.cut = mem.cutCfg || Math.round(0.6 * mem.window)
 
   const gates: GateRow[] = (g?.gates || []).map((x: any) => ({ name: String(x.gate || ''), exit: x.exit ?? null,
     seconds: Number(x.seconds) || 0, note: x.deferred ? 'diferida' : x.skipped ? 'no corrió' : '' }))
@@ -293,7 +307,7 @@ function ctxBar(k: number, n: number): { on: string; off: string; tick: boolean;
   return { on: '█'.repeat(f), off: '░'.repeat(cut - f), tick: true, tail: '░'.repeat(n - cut - 1), color }
 }
 
-const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', cut: CUT, ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
+const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', cut: CUT, cutCfg: 0, window: 1_000_000, model: '', ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
 
 // La raíz del proyecto: la carpeta con kuraka.config.yaml, subiendo desde donde
 // arrancó la sesión. Una ruta relativa no sirve: la sesión hace `cd backend/` y
@@ -456,7 +470,7 @@ export const register: Register = (on, options) => {
     const eta = s.typical && s.status === 'active' && Number.isFinite(started) ? started + s.typical * 60_000 : 0
     const active = s.status === 'active' || s.status === 'abriendo'
     const needsYou = s.permisos.length > 0 || s.handoffNext === 'usuario' || (s.pending.length > 0 && !s.relayRunning)
-    const pct = Math.round((s.relayRunning ? s.relayCtx : ctx) / 3000)
+    const pct = Math.round((s.relayRunning ? s.relayCtx : ctx) / mem.cut * 100)
     const TONE: Record<string, string> = { ok: 'success', warn: 'warning', bad: 'error' }
     const Conn = ({ lit }: { lit: boolean }) => (
       <Box flexDirection="row" justifyContent="center">
@@ -631,7 +645,7 @@ export const register: Register = (on, options) => {
           {s.branch ? <Text dimColor>{s.branch}</Text> : null}
           <Text>✻ {s.relayRunning ? `relevo s${s.relay.length + 1}` : 'tu sesión'}</Text>
           <Text color={pct >= 100 ? 'error' : pct >= 73 ? 'warning' : undefined} dimColor={pct < 73}>
-            contexto {Math.round((s.relayRunning ? s.relayCtx : ctx) / 1000)}K ({pct}%)
+            contexto {Math.round((s.relayRunning ? s.relayCtx : ctx) / 1000)}K de {Math.round(mem.cut / 1000)}K ({pct}%){mem.model ? ` · ${mem.model.replace(/^claude-/, '')} ${Math.round(mem.window / 1000)}K` : ''}
           </Text>
           <Text dimColor>⏱ {mins(since(s.startedAt, now))}</Text>
           <Text dimColor>te necesitó {s.touches} {s.touches === 1 ? 'vez' : 'veces'}</Text>

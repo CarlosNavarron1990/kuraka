@@ -518,7 +518,7 @@ def test_gates_measure_the_cycle_size_and_say_when_to_cut(tmp_path):
     assert "📏 tamaño del ciclo: 10 líneas" in r.stdout, r.stdout
 
 
-def test_the_cut_is_500k_by_default_and_the_project_can_move_it(tmp_path):
+def test_the_cut_follows_the_window_by_default_and_the_project_can_move_it(tmp_path):
     """editorial C21: a 300K cut split one cycle into 7 relay sessions, each paying to re-orient."""
     import os
     root = project(tmp_path)
@@ -528,3 +528,40 @@ def test_the_cut_is_500k_by_default_and_the_project_can_move_it(tmp_path):
     (root / "kuraka.config.yaml").write_text((root / "kuraka.config.yaml").read_text() + "workflow:\n  corte_contexto: 300000\n")
     r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"], capture_output=True, text=True, env=env)
     assert "✂" in r.stdout and "kuraka-relevo.py" in r.stdout, r.stdout
+
+
+def test_each_model_has_its_window_and_the_cut_is_60_percent_of_it(tmp_path):
+    """The four current models have 1M; Haiku 4.5 and older, 200K — a fixed 300K cut ignored both."""
+    pre = _pre_module()
+    assert kc.model_window("claude-opus-5-5") == kc.model_window("claude-fable-5-2") == 1_000_000
+    assert kc.model_window("claude-sonnet-5-5") == kc.model_window("claude-haiku-5-5") == 1_000_000
+    assert kc.model_window("claude-opus-4-7") == 1_000_000 and kc.model_window("claude-haiku-4-5") == 200_000
+    root = project(tmp_path)
+    assert pre.cut_tokens(root, "claude-opus-5-5") == 600_000
+    assert pre.cut_tokens(root, "claude-haiku-4-5") == 120_000
+    (root / "kuraka.config.yaml").write_text((root / "kuraka.config.yaml").read_text() + "workflow:\n  corte_contexto: 300000\n")
+    assert pre.cut_tokens(root, "claude-opus-5-5") == 300_000          # the project pins it
+
+
+def test_a_session_on_a_small_window_model_is_cut_earlier(tmp_path):
+    import os
+    home = tmp_path / "claude-home"
+    (home / "projects" / "-p").mkdir(parents=True)
+    (home / "projects" / "-p" / "sess-haiku-0007.jsonl").write_text(json.dumps(
+        {"type": "assistant", "message": {"id": "m1", "role": "assistant", "model": "claude-haiku-4-5", "usage": {
+            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 150000,
+            "output_tokens": 1}}}) + "\n")
+    root = project(tmp_path)
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-haiku-0007", "CLAUDE_CONFIG_DIR": str(home), "HOME": str(tmp_path)}
+    r = subprocess.run([PY, str(VAULT / "kuraka-gates.py"), str(root), "--req", "REQ-1"], capture_output=True, text=True, env=env)
+    rec = json.loads((root / "docs/process/checkpoints/GATES-REQ-1.json").read_text())
+    assert "✂" in r.stdout and "corte 120K" in r.stdout, r.stdout
+    assert rec["context_cut"] == 120_000 and rec["session_model"] == "claude-haiku-4-5"
+
+
+def _pre_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pre_t", VAULT / "kuraka-preflight.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m

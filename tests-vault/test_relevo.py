@@ -328,3 +328,13 @@ def _relevo_module():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def test_the_relay_writes_with_opus_unless_the_project_says_otherwise(tmp_path):
+    rel = _relevo_module()
+    root = tmp_path / "app"
+    root.mkdir()
+    assert rel.relay_model(root) == "opus" and rel.relay_model(root, "sonnet") == "sonnet"
+    (root / "kuraka.config.yaml").write_text("workflow:\n  relevo_modelo: claude-opus-5-5\n")
+    assert rel.relay_model(root) == "claude-opus-5-5"
+    assert rel._cut(root, "claude-opus-5-5") == 600_000

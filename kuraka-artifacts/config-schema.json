@@ -280,12 +280,16 @@
           "type": "string"
         },
         "corte_contexto": {
-          "description": "Optional. Context (tokens) at which a Directo session is cut and the relay continues in a fresh one — a cost rule, not the model's window. Default 500000.",
+          "description": "Optional. Context (tokens) at which a Directo session is cut and the relay continues in a fresh one. Default: 60% of the session model's window (600000 on the 1M models, 120000 on a 200K one).",
           "type": "integer",
           "minimum": 100000
         },
         "relevo_permitir": {
           "description": "Optional. Extra Bash permission rules for relay sessions, comma separated, e.g. Bash(terraform plan:*).",
+          "type": "string"
+        },
+        "relevo_modelo": {
+          "description": "Optional. Model of the relay sessions, which write the code. Default opus.",
           "type": "string"
         },
         "max_lineas_ciclo": {
