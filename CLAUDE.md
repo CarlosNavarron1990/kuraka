@@ -361,7 +361,11 @@ the user's subscription and is chosen PER MOUNT, not in the vault:
 was last mounted with, or the TTY question; default `max`). `max` = the frontmatter
 above (byte-identical copy); `pro` ($20) and `team` (standard seat) = Sonnet ceiling +
 Haiku for mechanical work; `max-plus` = Max one tier up for the builders (balanced → Opus,
-fast → Sonnet) — instead of copying whole agents to change their `model:` line. Non-max plans rewrite only the agent `model:` line, inside
+fast → Sonnet) — instead of copying whole agents to change their `model:` line. **Fable is a separate per-project
+choice** (`--fable` / `--sin-fable`, `$KURAKA_FABLE`, the project's last choice, the TTY question; default NO for a
+new mount): off, every tier mapped to `fable` renders as `opus`. Recorded as `claude_fable` in the manifest
+(a manifest from before the choice counts as Fable-on for the max plans) and honoured by `detect_overrides`
+and `validar-pr`. Change it with `kuraka update --sin-fable` / `--fable`. Non-max plans rewrite only the agent `model:` line, inside
 `kuraka_common.render_for_platform` — the same function the mount manifest hashes — and
 the plan is recorded in the manifest (`claude_plan`, `claude_plan_models`), so
 `detect_overrides` compares against that plan's render and a pro mount never reads as

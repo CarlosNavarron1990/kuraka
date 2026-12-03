@@ -57,7 +57,7 @@ usage() {
 
   kuraka mount [dir]       montar Kuraka en dir (default: carpeta actual) — Claude Code
                            (interactivo: menú de categorías + detección de MCP + banner)
-  kuraka mount --plan max|pro|team|max-plus [dir]
+  kuraka mount --plan max|pro|team|max-plus [--fable|--sin-fable] [dir]
                            cuenta Claude → modelos de los agentes (max: Fable/Opus;
                            pro/team: Sonnet/Haiku). Sin flag: $KURAKA_CLAUDE_PLAN,
                            el plan del último mount, o se pregunta (default max)
@@ -94,6 +94,7 @@ case "$sub" in
         --target=*) tgt="${1#*=}"; tgt_set=1; shift ;;
         --plan)     plan_args=(--plan "${2:-}"); shift 2 ;;
         --plan=*)   plan_args=("$1"); shift ;;
+        --fable|--sin-fable|--no-fable|--fable=*) plan_args+=("$1"); shift ;;
         *)          dir="$1"; shift ;;
       esac
     done
@@ -130,7 +131,7 @@ case "$sub" in
     ;;
   update)
     root="$(find_project_root)" || { echo "❌ no hay proyecto con .claude/ desde $PWD" >&2; exit 1; }
-    bash "$VAULT/mount-kuraka.sh" "$root"
+    bash "$VAULT/mount-kuraka.sh" "$root" "$@"     # e.g. kuraka update --sin-fable
     ;;
   backup)
     root="$(find_project_root "${1:-$PWD}")" || root="${1:-$PWD}"

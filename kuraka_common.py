@@ -383,6 +383,10 @@ def adapt_codex_paths(text: str) -> str:
 CLAUDE_PLANS = ("max", "pro", "team", "max-plus")
 DEFAULT_CLAUDE_PLAN = "max"
 _CLAUDE_PLAN: "str | None" = None
+# Fable is the most expensive model (2x Opus per token). Whether a project uses it is chosen at mount, apart from
+# the plan: off, every tier that maps to `fable` runs on `opus` instead. None = the vault column as written.
+_CLAUDE_FABLE: "bool | None" = None
+FABLE_STANDIN = "opus"
 _ROUTING_CACHE: dict = {}
 
 
@@ -406,6 +410,28 @@ def set_claude_plan(plan: "str | None") -> str:
 
 def active_claude_plan() -> str:
     return _CLAUDE_PLAN or DEFAULT_CLAUDE_PLAN
+
+
+def parse_fable(value: "str | bool | None") -> "bool | None":
+    """'si'/'no'/'1'/'0'/true/false → bool; None if unset or unknown."""
+    if isinstance(value, bool):
+        return value
+    v = str(value or "").strip().lower()
+    if v in ("1", "si", "sí", "yes", "true", "on", "fable"):
+        return True
+    if v in ("0", "no", "false", "off", "sin-fable"):
+        return False
+    return None
+
+
+def set_claude_fable(value: "bool | None") -> "bool | None":
+    global _CLAUDE_FABLE
+    _CLAUDE_FABLE = value
+    return value
+
+
+def active_claude_fable() -> bool:
+    return True if _CLAUDE_FABLE is None else _CLAUDE_FABLE
 
 
 def load_model_routing(vault: Path) -> dict:
@@ -451,7 +477,10 @@ def claude_plan_models(vault: Path, plan: "str | None" = None) -> dict:
     """tier -> Claude model for `plan` (falls back to platforms.claude)."""
     r = load_model_routing(vault)
     plan = normalize_claude_plan(plan) or active_claude_plan()
-    return dict(r["claude_plans"].get(plan) or r["platforms"].get("claude") or {})
+    models = dict(r["claude_plans"].get(plan) or r["platforms"].get("claude") or {})
+    if not active_claude_fable():
+        models = {t: (FABLE_STANDIN if m == "fable" else m) for t, m in models.items()}
+    return models
 
 
 def claude_plan_is_identity(vault: Path, plan: "str | None" = None) -> bool:
@@ -484,6 +513,19 @@ def apply_claude_plan(text: str, vault: Path, plan: "str | None" = None) -> str:
         return text
     new_head, n = _FM_MODEL_RE.subn(lambda mm: mm.group(1) + model, head, count=1)
     return new_head + text[end:] if n else text
+
+
+def manifest_claude_fable(project: Path) -> "bool | None":
+    """Whether the last claude mount of `project` used Fable. A manifest from before the choice existed ran the
+    vault column as written: Fable on the max plans. None if never mounted."""
+    p = project / ".claude" / MOUNT_MANIFEST_NAME
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if isinstance(data.get("claude_fable"), bool):
+        return data["claude_fable"]
+    return "fable" in (data.get("claude_plan_models") or {}).values()
 
 
 def manifest_claude_plan(project: Path) -> "str | None":
@@ -814,6 +856,7 @@ def write_mount_manifest(project: Path, vault: Path,
                "files": manifest}
     if platform_key(platform) == "claude":
         payload["claude_plan"] = active_claude_plan()
+        payload["claude_fable"] = active_claude_fable()
         payload["claude_plan_models"] = claude_plan_models(vault)
     out.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n",
                    encoding="utf-8")
@@ -928,12 +971,14 @@ def detect_overrides(project: Path, vault: Path, platform: str = "claude") -> li
     if platform_key(platform) == "claude":
         # Compare against the render of the plan this project was MOUNTED with
         # (a pro/team mount rewrites agent model: lines — not a tuning).
-        prev = _CLAUDE_PLAN
+        prev, prev_f = _CLAUDE_PLAN, _CLAUDE_FABLE
         set_claude_plan(manifest_claude_plan(project))
+        set_claude_fable(manifest_claude_fable(project))
         try:
             return _detect_overrides(project, vault, platform)
         finally:
             globals()["_CLAUDE_PLAN"] = prev
+            globals()["_CLAUDE_FABLE"] = prev_f
     return _detect_overrides(project, vault, platform)
 
 

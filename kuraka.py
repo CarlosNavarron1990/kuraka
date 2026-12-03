@@ -6,7 +6,7 @@ Python mirror of the bash `kuraka` dispatcher, for environments without bash
 behaviour matches. Resolve the vault from $KURAKA_VAULT or this file's own dir.
 
   kuraka mount [dir]                       mount/update Kuraka into dir (Claude Code)
-  kuraka mount --plan max|pro|team|max-plus [dir]   Claude account plan → agent models
+  kuraka mount --plan max|pro|team|max-plus [--fable|--sin-fable] [dir]   Claude account plan → agent models
   kuraka mount --target codex|cursor|antigravity [dir]
   kuraka init  [dir]                       one-shot install (inspect+config+skeleton+mount+register)
   kuraka update                            update the framework in the project above CWD
@@ -83,6 +83,9 @@ def cmd_mount(args: list[str]) -> int:
             i += 2
         elif a.startswith("--plan="):
             plan = [a]
+            i += 1
+        elif a in ("--fable", "--sin-fable", "--no-fable") or a.startswith("--fable="):
+            plan = plan + [a]
             i += 1
         elif a == "--target":
             tgt = args[i + 1] if i + 1 < len(args) else ""
@@ -165,7 +168,7 @@ def main(argv: list[str]) -> int:
         if not root:
             err(f"❌ no hay proyecto con .claude/ desde {os.getcwd()}")
             return 1
-        return py("kuraka-mount.py", str(root))
+        return py("kuraka-mount.py", str(root), *rest)     # e.g. kuraka update --sin-fable
     if sub == "backup":
         root = find_project_root(Path(rest[0])) if rest else find_project_root()
         return py("kuraka-backup.py", str(root or (rest[0] if rest else os.getcwd())))

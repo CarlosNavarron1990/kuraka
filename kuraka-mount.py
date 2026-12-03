@@ -800,10 +800,15 @@ def main() -> int:
         print("                           Precedence: --plan > $KURAKA_CLAUDE_PLAN > the plan")
         print("                           this project was last mounted with > TTY question > max.")
         print("                           Recorded in .claude/.kuraka-mount-manifest.json.")
+        print("")
+        print("  --fable | --sin-fable    Use Fable (the most expensive model, 2x Opus) for the judgment")
+        print("                           gates, or Opus in its place. Precedence: flag > $KURAKA_FABLE >")
+        print("                           this project's last choice > TTY question > no Fable.")
         return 0
     update_mode = False
     target_env_explicit = False
     plan_arg = None
+    fable_arg: "bool | None" = None
     i = 0
     while i < len(args_list):
         a = args_list[i]
@@ -826,6 +831,15 @@ def main() -> int:
             i += 2
         elif a.startswith("--plan="):
             plan_arg = a.split("=", 1)[1]
+            i += 1
+        elif a in ("--fable", "--con-fable"):
+            fable_arg = True
+            i += 1
+        elif a in ("--sin-fable", "--no-fable"):
+            fable_arg = False
+            i += 1
+        elif a.startswith("--fable="):
+            fable_arg = kc.parse_fable(a.split("=", 1)[1])
             i += 1
         else:
             if not target_dir_arg:
@@ -885,7 +899,8 @@ def main() -> int:
                 for env in detected:
                     r = _sp.run([sys.executable, str(Path(__file__).resolve()),
                                  str(target), "--update", "--target", env]
-                                + (["--plan", plan_arg] if plan_arg else []))
+                                + (["--plan", plan_arg] if plan_arg else [])
+                                + ([] if fable_arg is None else ["--fable" if fable_arg else "--sin-fable"]))
                     rc = max(rc, r.returncode)
                 return rc
 
@@ -973,6 +988,30 @@ def main() -> int:
                 print(f"   ⚠ opción '{ans}' no reconocida → {default}")
             plan = plan or default
         plan = kc.set_claude_plan(plan or prev_plan)
+        # Fable: chosen apart from the plan, because it is the expensive one (a user found out it was configured
+        # when the tokens ran out). Only asked when the plan's column uses it.
+        kc.set_claude_fable(None)
+        if "fable" in kc.claude_plan_models(VAULT).values():
+            prev_fable = kc.manifest_claude_fable(target)
+            fable = fable_arg if fable_arg is not None else kc.parse_fable(os.environ.get("KURAKA_FABLE"))
+            if fable is None and tty and menu_mode != "status":
+                default = prev_fable if prev_fable is not None else False
+                print("¿Usar Fable en las revisiones de juicio (código, seguridad, arquitectura, auditoría)?")
+                print("   Fable es el modelo más capaz y el más caro: el doble que Opus por token.")
+                print("   Sin Fable, esas revisiones corren en Opus.")
+                try:
+                    ans = input(f"   [s/n, Enter = {'s' if default else 'n'}] > ").strip().lower()
+                except EOFError:
+                    ans = ""
+                fable = kc.parse_fable(ans) if ans else default
+                if fable is None:
+                    print(f"   ⚠ respuesta '{ans}' no reconocida → {'con' if default else 'sin'} Fable")
+                    fable = default
+            if fable is None:
+                fable = prev_fable if prev_fable is not None else False
+            kc.set_claude_fable(fable)
+            if prev_fable is not None and prev_fable != fable:
+                print(f"   Fable: {'activado' if fable else 'desactivado'} (antes: {'sí' if prev_fable else 'no'})")
         models = kc.claude_plan_models(VAULT)
         changed = f"  (antes: {prev_plan})" if prev_plan and prev_plan != plan else ""
         print(f"   plan Claude: {plan} → frontier={models.get('frontier')} heavy={models.get('heavy')} "

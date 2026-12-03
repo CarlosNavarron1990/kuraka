@@ -77,6 +77,15 @@ echo ""
 bash "$VAULT/mount-kuraka.sh" "$PROJECT_ROOT" --update
 ```
 
+**Fable** (the most expensive model, 2x Opus) is a per-project choice kept in the mount manifest. If the
+user's request says to use it or not ("sin fable", "no tengo tokens", "con fable"), add `--fable` or
+`--sin-fable` to the line above; otherwise the project keeps its last choice. Say in the report which one
+is active (`claude_fable` in `.claude/.kuraka-mount-manifest.json`).
+
+```bash
+# e.g.: bash "$VAULT/mount-kuraka.sh" "$PROJECT_ROOT" --update --sin-fable
+```
+
 The `--update` mode guarantees it does **NOT** modify `kuraka.config.yaml`,
 `.claude/project/` (conventions, lessons-learned, glossary, promoted experts),
 `docs/process/**` (REQ, stories, checkpoints, retros, telemetry,

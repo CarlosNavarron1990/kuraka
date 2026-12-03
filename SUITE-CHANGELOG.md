@@ -27,6 +27,13 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Fable se elige al montar** (2026-12-02): el usuario se quedó sin tokens sin saber que Fable — el modelo más caro,
+  el doble que Opus — corría en todas las revisiones de juicio. `kuraka-mount.py --fable | --sin-fable` (también
+  `kuraka mount|update`, `$KURAKA_FABLE`, la pregunta en terminal); sin respuesta, un montaje nuevo va SIN Fable y
+  uno existente conserva lo que tenía (un manifest anterior a la opción cuenta como «con Fable» en los planes max).
+  Sin Fable, todo tier que mapea a `fable` corre en `opus`. Queda en el manifest (`claude_fable`), lo respetan
+  `detect_overrides` (no aparecen overrides falsos) y `validar-pr`, que toma su modelo de `claude_plan_models`.
+
 - **Tras C21 en curso (editorial, 2026-12-02): 8 sesiones, ~US$ 50 de relevo, 36 permisos al usuario (8 vencidos, una
   sesión 5 h parada) y revisores corridos dos veces.**
   - `kuraka-permisos`: el cuerpo de un heredoc es DATO, no comandos (cada `cat > f <<'EOF'` se preguntaba); un heredoc
