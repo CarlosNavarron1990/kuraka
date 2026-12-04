@@ -372,7 +372,9 @@ not cover — an edit under `.claude/`, a command outside the allowed ones —
 with Aprobar / Rechazar, and `kuraka-relevo.py <project-root> --req <REQ>
 --permisos` lists it. When the user tells you to approve or reject, run
 `--aprobar ultimo` (or `<id>`, or `todos`) / `--rechazar <id> --nota "<their
-words>"` — only on their words, never on your own judgement. When it ends, read the REQ's `## Estado` and act on
+words>"` — only on their words, never on your own judgement. `--siempre` with
+`--aprobar` (the panel's «Aprobar siempre») teaches the project's list so the
+same command is not asked again — only when the user says "siempre". When it ends, read the REQ's `## Estado` and act on
 the result:
 - `listo` → apply what the relay left under `## Para aplicar al cerrar` (edits
   to `.claude/` it could not make; no question to the user); if the change has
