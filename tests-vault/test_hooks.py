@@ -265,3 +265,26 @@ def test_settings_merge_refuses_corrupt_settings(tmp_path):
     res = mount.merge_claude_hook_settings(pdir)
     assert isinstance(res, str)
     assert (pdir / "settings.json").read_text() == "{not json"  # untouched
+
+
+def test_the_mount_declares_the_panel_in_the_personal_settings_and_remembers_a_no(tmp_path):
+    """A user with two Claude accounts did not find the panel in the one where it was never installed: the
+    project's settings.local.json declares the vault's marketplace, which loads in any account."""
+    import importlib.util, json
+    spec = importlib.util.spec_from_file_location("mount_panel_t", VAULT / "kuraka-mount.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    d = tmp_path / ".claude"
+    d.mkdir()
+    (d / "settings.local.json").write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}}))
+    assert m.wire_kuraka_panel(d) is True
+    s = json.loads((d / "settings.local.json").read_text())
+    assert s["enabledPlugins"]["kuraka-panel@kuraka"] is True
+    assert s["extraKnownMarketplaces"]["kuraka"]["source"] == {"source": "directory", "path": str(VAULT / "mods")}
+    assert s["permissions"] == {"allow": ["Bash(ls:*)"]}                     # the rest is untouched
+    assert m.wire_kuraka_panel(d) is False                                    # idempotent
+    assert m.wire_kuraka_panel(d, False) is True
+    assert m.wire_kuraka_panel(d) is False                                    # a "no" is remembered
+    s = json.loads((d / "settings.local.json").read_text())
+    assert s["enabledPlugins"]["kuraka-panel@kuraka"] is False and "extraKnownMarketplaces" not in s
+    assert m.wire_kuraka_panel(d, True) is True

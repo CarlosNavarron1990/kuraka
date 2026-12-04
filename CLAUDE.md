@@ -365,7 +365,11 @@ fast → Sonnet) — instead of copying whole agents to change their `model:` li
 choice** (`--fable` / `--sin-fable`, `$KURAKA_FABLE`, the project's last choice, the TTY question; default NO for a
 new mount): off, every tier mapped to `fable` renders as `opus`. Recorded as `claude_fable` in the manifest
 (a manifest from before the choice counts as Fable-on for the max plans) and honoured by `detect_overrides`
-and `validar-pr`. Change it with `kuraka update --sin-fable` / `--fable`. Non-max plans rewrite only the agent `model:` line, inside
+and `validar-pr`. Change it with `kuraka update --sin-fable` / `--fable`.
+
+**The Kuraka panel mod (`mods/kuraka-panel`) is declared per project by the mount**: `.claude/settings.local.json`
+gets `extraKnownMarketplaces.kuraka` (directory source `<vault>/mods`) + `enabledPlugins["kuraka-panel@kuraka"]`,
+so it loads in any Claude account without an install. `--sin-panel` sets it to false and later mounts keep that. Non-max plans rewrite only the agent `model:` line, inside
 `kuraka_common.render_for_platform` — the same function the mount manifest hashes — and
 the plan is recorded in the manifest (`claude_plan`, `claude_plan_models`), so
 `detect_overrides` compares against that plan's render and a pro mount never reads as

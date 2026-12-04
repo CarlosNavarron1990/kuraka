@@ -9,7 +9,13 @@ Solo **lee** los archivos que Kuraka ya escribe (`.claude/directo/`, `checkpoint
 del relevo, el documento del REQ, `reviews/`, `USO.json`, `ajustes/`) y las conversaciones de Claude de esa
 carpeta para medir el contexto. Nunca escribe en el proyecto.
 
-## Instalar (una vez por máquina)
+## Instalar
+
+**No hace falta**: `kuraka mount` / `kuraka update` lo declaran en el `.claude/settings.local.json` de cada
+proyecto y se carga solo al abrir Claude Code ahí, con cualquier cuenta (aceptando la confianza de la carpeta).
+`kuraka update --sin-panel` lo quita de ese proyecto.
+
+Para tenerlo además en todas las carpetas de una cuenta (una vez por cuenta):
 
 ```bash
 claude plugin marketplace add /Users/xmn/Documents/Agentes/AgentesTrabajos/kuraka/mods

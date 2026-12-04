@@ -283,6 +283,48 @@ def copy_file(src: Path, dst: Path, target_env: str = "claude") -> None:
         shutil.copy2(src, dst)
 
 
+PANEL_MARKETPLACE = "kuraka"
+PANEL_PLUGIN = "kuraka-panel@kuraka"
+
+
+def wire_kuraka_panel(platform_dir: Path, want: "bool | None" = None):
+    """Declare the vault's mods marketplace and enable the Kuraka panel in the project's PERSONAL settings
+    (.claude/settings.local.json, never versioned). A relative-path plugin of a local directory marketplace
+    loads at session start with no install, under ANY account / CLAUDE_CONFIG_DIR, once the folder is trusted
+    (code.claude.com/docs/en/plugins/loading.md) — a user with two Claude accounts did not find the panel
+    in the account where it was never installed. `want`: True/False from --panel/--sin-panel; None keeps a
+    previous explicit `false` (the user turned it off) and otherwise enables it. Returns True if the file
+    changed, False if not, or an error string."""
+    mods = VAULT / "mods"
+    if not (mods / ".claude-plugin" / "marketplace.json").is_file():
+        return False
+    sfile = platform_dir / "settings.local.json"
+    settings: dict = {}
+    if sfile.is_file():
+        try:
+            settings = json.loads(sfile.read_text(encoding="utf-8"))
+        except Exception:
+            return "settings.local.json no es JSON válido — arreglalo y volvé a montar"
+    before = json.dumps(settings, sort_keys=True)
+    enabled = settings.setdefault("enabledPlugins", {})
+    on = want if want is not None else enabled.get(PANEL_PLUGIN) is not False
+    markets = settings.setdefault("extraKnownMarketplaces", {})
+    if on:
+        markets[PANEL_MARKETPLACE] = {"source": {"source": "directory", "path": str(mods)}}
+        enabled[PANEL_PLUGIN] = True
+    else:
+        markets.pop(PANEL_MARKETPLACE, None)
+        enabled[PANEL_PLUGIN] = False          # remembered: the next mount does not turn it back on
+    for k in ("extraKnownMarketplaces", "enabledPlugins"):
+        if not settings[k]:
+            settings.pop(k)
+    if json.dumps(settings, sort_keys=True) == before:
+        return False
+    sfile.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _OWN["panel"] = on
+    return True
+
+
 def merge_claude_hook_settings(platform_dir: Path):
     """Merge the vault's hooks/settings-hooks.json wiring into the consumer's
     .claude/settings.json (claude target only). Non-destructive and idempotent:
@@ -801,6 +843,8 @@ def main() -> int:
         print("                           this project was last mounted with > TTY question > max.")
         print("                           Recorded in .claude/.kuraka-mount-manifest.json.")
         print("")
+        print("  --panel | --sin-panel    Declare (default) or remove the Kuraka panel mod in the project's")
+        print("                           .claude/settings.local.json: loads in any Claude account, no install.")
         print("  --fable | --sin-fable    Use Fable (the most expensive model, 2x Opus) for the judgment")
         print("                           gates, or Opus in its place. Precedence: flag > $KURAKA_FABLE >")
         print("                           this project's last choice > TTY question > no Fable.")
@@ -809,6 +853,7 @@ def main() -> int:
     target_env_explicit = False
     plan_arg = None
     fable_arg: "bool | None" = None
+    panel_arg: "bool | None" = None
     i = 0
     while i < len(args_list):
         a = args_list[i]
@@ -840,6 +885,12 @@ def main() -> int:
             i += 1
         elif a.startswith("--fable="):
             fable_arg = kc.parse_fable(a.split("=", 1)[1])
+            i += 1
+        elif a == "--panel":
+            panel_arg = True
+            i += 1
+        elif a in ("--sin-panel", "--no-panel"):
+            panel_arg = False
             i += 1
         else:
             if not target_dir_arg:
@@ -900,7 +951,8 @@ def main() -> int:
                     r = _sp.run([sys.executable, str(Path(__file__).resolve()),
                                  str(target), "--update", "--target", env]
                                 + (["--plan", plan_arg] if plan_arg else [])
-                                + ([] if fable_arg is None else ["--fable" if fable_arg else "--sin-fable"]))
+                                + ([] if fable_arg is None else ["--fable" if fable_arg else "--sin-fable"])
+                                + ([] if panel_arg is None else ["--panel" if panel_arg else "--sin-panel"]))
                     rc = max(rc, r.returncode)
                 return rc
 
@@ -1105,6 +1157,13 @@ def main() -> int:
                   " se actualizan ahí (commiteá el cambio)")
         if isinstance(merged, str):
             print(f"   ⚠ hooks NO cableados: {merged}")
+        panel = wire_kuraka_panel(platform_dir, panel_arg)
+        if panel is True:
+            print("   ✓ panel Kuraka " + ("declarado en .claude/settings.local.json: se carga solo en cualquier cuenta "
+                                        "de Claude (/kuraka-panel; --sin-panel lo quita)" if _OWN.get("panel")
+                                        else "quitado de .claude/settings.local.json (--panel lo vuelve a poner)"))
+        elif isinstance(panel, str):
+            print(f"   ⚠ panel no declarado: {panel}")
 
     # Claude managed CLAUDE.md block: always-on evidence rule via @import
     if target_env == "claude" and want("rules"):
@@ -1252,8 +1311,8 @@ def main() -> int:
         ]
 
     extra = [".claude/.kuraka-state-backup.stamp"] if target_env == "claude" else []
-    if _OWN.get("hook_file") == "settings.local.json":
-        extra.append(".claude/settings.local.json")
+    if _OWN.get("hook_file") == "settings.local.json" or (target_env == "claude" and (platform_dir / "settings.local.json").is_file()):
+        extra.append(".claude/settings.local.json")      # personal: hooks moved here, the panel's marketplace
     if _OWN.get("claude_md") == "CLAUDE.local.md":
         extra.append("CLAUDE.local.md")
     print("")

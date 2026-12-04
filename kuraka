@@ -94,7 +94,7 @@ case "$sub" in
         --target=*) tgt="${1#*=}"; tgt_set=1; shift ;;
         --plan)     plan_args=(--plan "${2:-}"); shift 2 ;;
         --plan=*)   plan_args=("$1"); shift ;;
-        --fable|--sin-fable|--no-fable|--fable=*) plan_args+=("$1"); shift ;;
+        --fable|--sin-fable|--no-fable|--fable=*|--panel|--sin-panel) plan_args+=("$1"); shift ;;
         *)          dir="$1"; shift ;;
       esac
     done

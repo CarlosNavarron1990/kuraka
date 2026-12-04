@@ -84,7 +84,7 @@ def cmd_mount(args: list[str]) -> int:
         elif a.startswith("--plan="):
             plan = [a]
             i += 1
-        elif a in ("--fable", "--sin-fable", "--no-fable") or a.startswith("--fable="):
+        elif a in ("--fable", "--sin-fable", "--no-fable", "--panel", "--sin-panel") or a.startswith("--fable="):
             plan = plan + [a]
             i += 1
         elif a == "--target":

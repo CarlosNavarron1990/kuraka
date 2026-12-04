@@ -27,6 +27,13 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **El montaje declara el panel Kuraka en el proyecto** (2026-12-04): el usuario tiene dos cuentas de Claude Code y
+  no encontró el panel en la que nunca lo instaló. `kuraka-mount` escribe en `.claude/settings.local.json` (personal,
+  excluido de git) el marketplace local `<vault>/mods` y `kuraka-panel@kuraka: true`; un plugin de ruta relativa en
+  un marketplace de directorio se carga al abrir la sesión sin instalar nada y con cualquier `CLAUDE_CONFIG_DIR`,
+  una vez aceptada la confianza de la carpeta (code.claude.com/docs/en/plugins/loading.md). `--sin-panel` lo quita y
+  el «no» queda recordado; `--panel` lo vuelve a poner.
+
 - **Fable se elige al montar** (2026-12-02): el usuario se quedó sin tokens sin saber que Fable — el modelo más caro,
   el doble que Opus — corría en todas las revisiones de juicio. `kuraka-mount.py --fable | --sin-fable` (también
   `kuraka mount|update`, `$KURAKA_FABLE`, la pregunta en terminal); sin respuesta, un montaje nuevo va SIN Fable y
