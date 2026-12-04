@@ -856,8 +856,8 @@ def write_mount_manifest(project: Path, vault: Path,
                "files": manifest}
     if platform_key(platform) == "claude":
         payload["claude_plan"] = active_claude_plan()
-        payload["claude_fable"] = active_claude_fable()
         payload["claude_plan_models"] = claude_plan_models(vault)
+        payload["claude_fable"] = "fable" in payload["claude_plan_models"].values()   # what actually runs
     out.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n",
                    encoding="utf-8")
     return count

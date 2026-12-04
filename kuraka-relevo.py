@@ -221,8 +221,8 @@ def estado_signature(root: Path, req: str) -> str:
         return ""
 
 
-DEFAULT_RELAY_MODEL = "opus"   # the relay WRITES the code: never the account default (Sonnet writes worse code,
-                                # Fable costs twice as much for a builder) — 2026-12-02
+DEFAULT_RELAY_MODEL = "opus"   # the relay WRITES the code: the plan's `heavy` tier (Opus on max/max-plus, Sonnet
+                                # on pro/team, whose seats ration Opus), never Fable — 2026-12-02
 
 
 def _cut(root: Path, model: str) -> int:
@@ -241,6 +241,13 @@ def relay_model(root: Path, asked: str = "") -> str:
         if m:
             return m.group(1)
     except OSError:
+        pass
+    try:
+        heavy = (json.loads((root / ".claude" / kc.MOUNT_MANIFEST_NAME).read_text(encoding="utf-8"))
+                 .get("claude_plan_models") or {}).get("heavy")
+        if heavy and heavy != "fable":
+            return heavy
+    except (OSError, json.JSONDecodeError):
         pass
     return DEFAULT_RELAY_MODEL
 

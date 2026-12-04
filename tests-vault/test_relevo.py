@@ -338,3 +338,12 @@ def test_the_relay_writes_with_opus_unless_the_project_says_otherwise(tmp_path):
     (root / "kuraka.config.yaml").write_text("workflow:\n  relevo_modelo: claude-opus-5-5\n")
     assert rel.relay_model(root) == "claude-opus-5-5"
     assert rel._cut(root, "claude-opus-5-5") == 600_000
+
+
+def test_the_relay_model_follows_the_plan_the_project_was_mounted_with(tmp_path):
+    rel = _relevo_module()
+    root = tmp_path / "app"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / ".kuraka-mount-manifest.json").write_text(json.dumps(
+        {"claude_plan": "team", "claude_plan_models": {"frontier": "sonnet", "heavy": "sonnet"}}))
+    assert rel.relay_model(root) == "sonnet"                    # a team seat rations Opus
