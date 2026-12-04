@@ -228,7 +228,7 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
     for (const n of names) {
       if (!n.endsWith('.json') || n.endsWith('.respuesta.json') || n.startsWith('._')) continue
       const r = await json($, `${permDir}/${n}`)
-      if (r?.estado === 'pendiente' && !names.includes(`${r.id}.respuesta.json`)) {
+      if (r?.estado === 'pendiente' && !names.includes(`${r.id}.respuesta.json`) && !mem.answered.has(String(r.id))) {
         permisos.push({ id: String(r.id), resumen: String(r.resumen || ''), detalle: String(r.detalle || ''), at: String(r.pedido_en || '') })
       } else if (r?.respondido_en) {
         answered.push({ at: String(r.respondido_en), estado: String(r.estado), resumen: String(r.resumen || ''), pedido: String(r.pedido_en || '') })
@@ -307,7 +307,7 @@ function ctxBar(k: number, n: number): { on: string; off: string; tick: boolean;
   return { on: '█'.repeat(f), off: '░'.repeat(cut - f), tick: true, tail: '░'.repeat(n - cut - 1), color }
 }
 
-const mem = { root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', cut: CUT, cutCfg: 0, window: 1_000_000, model: '', ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
+const mem = { answered: new Set<string>(), root: '.', cwd: '', diag: '', lastKey: '', lastMood: '', cut: CUT, cutCfg: 0, window: 1_000_000, model: '', ctx: {} as Record<string, number>, typical: {} as Record<string, number> }
 
 // La raíz del proyecto: la carpeta con kuraka.config.yaml, subiendo desde donde
 // arrancó la sesión. Una ruta relativa no sirve: la sesión hace `cd backend/` y
@@ -321,6 +321,34 @@ async function findRoot($: E, start: string): Promise<string> {
     dir = up
   }
   return ''
+}
+
+// Responder un permiso del relevo. guai-azure GUAI-3964: el botón no dejó ni una respuesta (todas las escribió la
+// sesión con --aprobar) y fallaba en silencio. Ahora: lo saca de la lista al instante, escribe la respuesta, y si
+// el archivo no se puede escribir responde con el mismo script que usa la sesión; siempre dice qué pasó.
+async function answerPerm($: E, s: Snap, id: string, decision: 'aprobar' | 'rechazar', siempre: boolean) {
+  mem.answered.add(id)
+  const abs = (p: string) => (p.startsWith('/') ? p : `${mem.cwd}/${p.replace(/^\.\/?/, '')}`)
+  const what = decision === 'aprobar' ? (siempre ? 'aprobado y aprendido para este proyecto' : 'aprobado') : 'rechazado'
+  try {
+    await $.fs.write(abs(`${s.permDir}/${id}.respuesta.json`),
+      JSON.stringify({ decision, nota: '', por: 'panel', at: new Date(await $.clock.now()).toISOString(), ...(siempre ? { siempre: true } : {}) }))
+    $.ui.toast(`Permiso ${what}: el relevo sigue`)
+  } catch (err) {
+    try {
+      const vault = `${$.plugin.root}/../..`
+      const argv = ['python3', `${vault}/kuraka-relevo.py`, abs(s.root), '--req', s.req,
+        decision === 'aprobar' ? '--aprobar' : '--rechazar', id, ...(siempre && decision === 'aprobar' ? ['--siempre'] : [])]
+      const r = await $.process.run(argv, { timeoutMs: 20_000 })
+      if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.exitCode}`).slice(0, 200))
+      $.ui.toast(`Permiso ${what} (por kuraka-relevo): el relevo sigue`)
+    } catch (err2) {
+      mem.answered.delete(id)
+      $.ui.toast(`No pude responder el permiso: ${String((err as Error)?.message || err).slice(0, 120)} · ` +
+        `${String((err2 as Error)?.message || err2).slice(0, 120)} — usá: kuraka relevo --req ${s.req} --aprobar ${id}`)
+    }
+  }
+  await refresh($)
 }
 
 async function refresh($: E) {
@@ -532,19 +560,15 @@ export const register: Register = (on, options) => {
                 ))}
                 <Box flexDirection="row" gap={2}>
                   <Button key={`ok-${p.id}`} label="Aprobar" variant="primary" hotkey={k === 0 ? 'a' : undefined}
-                    onPress={async () => {
-                      await $.fs.write(`${s.permDir}/${p.id}.respuesta.json`, JSON.stringify({ decision: 'aprobar', nota: '', por: 'panel' }))
-                      $.ui.toast('Permiso aprobado: el relevo sigue')
-                    }} />
+                    onPress={() => answerPerm($, s, p.id, 'aprobar', false)} />
+                  <Button key={`always-${p.id}`} label="Aprobar siempre" hotkey={k === 0 ? 's' : undefined}
+                    onPress={() => answerPerm($, s, p.id, 'aprobar', true)} />
                   <Button key={`no-${p.id}`} label="Rechazar" hotkey={k === 0 ? 'r' : undefined}
-                    onPress={async () => {
-                      await $.fs.write(`${s.permDir}/${p.id}.respuesta.json`, JSON.stringify({ decision: 'rechazar', nota: '', por: 'panel' }))
-                      $.ui.toast('Permiso rechazado: el relevo lo deja para el cierre')
-                    }} />
+                    onPress={() => answerPerm($, s, p.id, 'rechazar', false)} />
                 </Box>
               </Box>
             ))}
-            <Text dimColor>o desde tu sesión: kuraka relevo --req {s.req} --aprobar ultimo</Text>
+            <Text dimColor>teclas a / s / r · o desde tu sesión: kuraka relevo --req {s.req} --aprobar ultimo [--siempre]</Text>
           </Box>
         )}
 

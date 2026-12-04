@@ -72,6 +72,11 @@ ALLOW = [
     "Bash(make:*)", "Bash(docker compose:*)", "Bash(docker ps:*)", "Bash(docker logs:*)",
     "Bash(docker run:*)", "Bash(docker stop:*)", "Bash(docker exec:*)", "Bash(docker inspect:*)",
     "Bash(git add:*)", "Bash(cmp:*)", "Bash(uptime:*)", "Bash(xargs:*)", "Bash(stat:*)", "Bash(du:*)",
+    "Bash(lsof:*)", "Bash(ps:*)", "Bash(pgrep:*)", "Bash(ruff:*)", "Bash(mypy:*)", "Bash(black:*)", "Bash(isort:*)",
+    "Bash(pyright:*)", "Bash(eslint:*)", "Bash(prettier:*)", "Bash(tsc:*)", "Bash(jq:*)", "Bash(which:*)",
+    "Bash(basename:*)", "Bash(dirname:*)", "Bash(realpath:*)", "Bash(tr:*)", "Bash(file:*)", "Bash(shasum:*)",
+    "Bash(column:*)", "Bash(nl:*)", "Bash(comm:*)", "Bash(paste:*)", "Bash(printf:*)", "Bash(git rev-list:*)",
+    "Bash(git blame:*)", "Bash(git stash list:*)", "Bash(git worktree list:*)",
     "Bash(npm:*)", "Bash(npx:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(node:*)",
     "Bash(python3:*)", "Bash(python:*)", "Bash(pytest:*)", "Bash(uv:*)", "Bash(alembic:*)",
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git ls-files:*)",
@@ -113,7 +118,7 @@ def pending_permissions(root: Path, req: str) -> "list[dict]":
     return rows
 
 
-def answer(root: Path, req: str, pid: str, decision: str, nota: str) -> int:
+def answer(root: Path, req: str, pid: str, decision: str, nota: str, siempre: bool = False) -> int:
     pend = pending_permissions(root, req)
     if pid in ("ultimo", "último") and pend:
         pid = pend[-1]["id"]
@@ -126,10 +131,11 @@ def answer(root: Path, req: str, pid: str, decision: str, nota: str) -> int:
         return 1
     for i in ids:
         (permisos_dir(root, req) / f"{i}.respuesta.json").write_text(json.dumps(
-            {"decision": decision, "nota": nota.strip(), "at": _now(),
+            {"decision": decision, "nota": nota.strip(), "at": _now(), **({"siempre": True} if siempre else {}),
              "por": "sesión" if os.environ.get("CLAUDE_CODE_SESSION_ID") else "terminal"}, ensure_ascii=False) + "\n",
             encoding="utf-8")
-        print(f"✓ {i}: {'aprobado' if decision == 'aprobar' else 'rechazado'}")
+        print(f"✓ {i}: {'aprobado' if decision == 'aprobar' else 'rechazado'}"
+              + (" — y la regla queda aprendida para este proyecto (.claude/directo/permitir.json)" if siempre else ""))
     return 0
 
 
@@ -271,6 +277,11 @@ def permissions(root: Path) -> dict:
             allow += [x.strip().strip("\"'") for x in re.split(r",(?![^()]*\))", m.group(1).strip().strip("\"'"))
                       if x.strip()]
     except OSError:
+        pass
+    try:   # what the person taught with «aprobar siempre» in this project (kuraka-permisos.learn)
+        learned = json.loads((root / ".claude" / "directo" / "permitir.json").read_text(encoding="utf-8"))
+        allow += [r for r in learned if isinstance(r, str) and r.startswith("Bash(") and r not in allow]
+    except (OSError, json.JSONDecodeError):
         pass
     return {"permissions": {"allow": allow, "deny": DENY, "defaultMode": "acceptEdits"}}
 
@@ -531,6 +542,8 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--pendiente", action="append", default=[], help="pregunta para el usuario (repetible)")
     ap.add_argument("--permisos", action="store_true", help="listar los permisos que el relevo espera")
     ap.add_argument("--aprobar", metavar="ID", help="aprobar un permiso pendiente (id, «ultimo» o «todos»)")
+    ap.add_argument("--siempre", action="store_true",
+                    help="con --aprobar: aprender la regla para este proyecto y no volver a preguntar")
     ap.add_argument("--rechazar", metavar="ID", help="rechazar un permiso pendiente")
     ap.add_argument("--nota", default="", help="nota para la sesión al rechazar")
     a = ap.parse_args(argv)
@@ -539,7 +552,7 @@ def main(argv: "list[str] | None" = None) -> int:
         if not a.req:
             ap.error("--permisos/--aprobar/--rechazar necesitan --req")
         if a.aprobar:
-            return answer(root, a.req, a.aprobar, "aprobar", a.nota)
+            return answer(root, a.req, a.aprobar, "aprobar", a.nota, a.siempre)
         if a.rechazar:
             return answer(root, a.req, a.rechazar, "rechazar", a.nota)
         return list_permissions(root, a.req)

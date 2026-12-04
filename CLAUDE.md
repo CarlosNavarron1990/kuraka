@@ -191,7 +191,9 @@ python3 kuraka-relevo.py <root> --req REQ | --partes REQ-a,REQ-b [--max-sesiones
 # a command not listed) is not refused: the session's --permission-prompt-tool is kuraka-permisos.py (an MCP
 # server) that writes .claude/directo/<REQ>.permisos/<id>.json and WAITS for <id>.respuesta.json (30 min, then
 # refused). Answered from the Kuraka panel's buttons or:
-python3 kuraka-relevo.py <root> --req REQ --permisos | --aprobar <id|ultimo|todos> | --rechazar <id> [--nota "..."]
+python3 kuraka-relevo.py <root> --req REQ --permisos | --aprobar <id|ultimo|todos> [--siempre] | --rechazar <id> [--nota "..."]
+# --siempre (or the panel's «Aprobar siempre») teaches the project: the rule goes to .claude/directo/permitir.json,
+# which kuraka-relevo.permissions() merges and kuraka-permisos re-reads on every call.
 python3 kuraka-prcheck.py <root> [--base B] [--prs] [--descripcion F] [--marcar-revision] [--estricto]
 #   before a human review: size, mixed tickets, growth since review, process residue,
 #   migration heads, collisions with open PRs

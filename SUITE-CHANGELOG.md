@@ -27,6 +27,15 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Permisos del relevo en guai-azure (GUAI-3964, 2026-12-04)**: el botón «Aprobar» del panel no dejó ni una respuesta
+  (las 6 las escribió la sesión con `--aprobar`) y fallaba en silencio. Ahora el pedido sale de la lista al tocarlo, la
+  respuesta se escribe con ruta absoluta y, si no se puede, responde con `kuraka-relevo --aprobar`; siempre avisa qué
+  pasó. Nuevo **«Aprobar siempre»** (botón `s` del panel o `--aprobar ID --siempre`): la regla del comando queda en
+  `.claude/directo/permitir.json` del proyecto (personal), la herramienta de permisos la usa al instante y las sesiones
+  siguientes la reciben en su lista; nunca aprende lo prohibido. 5 de los 7 pedidos eran `/usr/bin/find`: un binario
+  de sistema por ruta completa cuenta como su nombre. La lista suma `lsof`, `ps`, `pgrep`, `ruff`, `mypy`, `black`,
+  `isort`, `pyright`, `eslint`, `prettier`, `tsc`, `jq`, `which` y utilidades de texto.
+
 - **El montaje declara el panel Kuraka en el proyecto** (2026-12-04): el usuario tiene dos cuentas de Claude Code y
   no encontró el panel en la que nunca lo instaló. `kuraka-mount` escribe en `.claude/settings.local.json` (personal,
   excluido de git) el marketplace local `<vault>/mods` y `kuraka-panel@kuraka: true`; un plugin de ruta relativa en

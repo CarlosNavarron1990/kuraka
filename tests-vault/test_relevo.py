@@ -347,3 +347,26 @@ def test_the_relay_model_follows_the_plan_the_project_was_mounted_with(tmp_path)
     (root / ".claude" / ".kuraka-mount-manifest.json").write_text(json.dumps(
         {"claude_plan": "team", "claude_plan_models": {"frontier": "sonnet", "heavy": "sonnet"}}))
     assert rel.relay_model(root) == "sonnet"                    # a team seat rations Opus
+
+
+def test_system_binaries_by_full_path_and_dev_tools_need_no_human():
+    """guai-azure GUAI-3964: 5 of 7 asks were `/usr/bin/find`, one `lsof`, one `ruff format`."""
+    perm, rel = _perm_module(), _relevo_module()
+    A, D = rel.ALLOW, rel.DENY
+    v = lambda c: (perm.auto_decision(Path("/p"), "Bash", {"command": c}, A, D) or {}).get("behavior")  # noqa: E731
+    assert v('cd "/p"; /usr/bin/find . -name "._*" -not -path "./.git/*" -type f -delete; rtk ls docs') == "allow"
+    assert v("lsof -nP -iTCP:5433 -sTCP:LISTEN") == "allow" and v("cd backend; ruff format a.py") == "allow"
+    assert v("/tmp/evil.sh") is None                                  # only system bin dirs are normalised
+
+
+def test_approve_always_teaches_the_project_list(tmp_path):
+    perm, rel = _perm_module(), _relevo_module()
+    root = tmp_path / "app"
+    root.mkdir()
+    A, D = rel.permissions(root)["permissions"]["allow"], rel.DENY
+    assert perm.auto_decision(root, "Bash", {"command": "az account show && kubectl get pods"}, A, D) is None
+    learned = perm.learn(root, "az account show && kubectl get pods && git push", A, D)
+    assert learned == ["Bash(az account:*)", "Bash(kubectl get:*)"]          # never the denied push
+    A2 = rel.permissions(root)["permissions"]["allow"]
+    assert "Bash(az account:*)" in A2
+    assert perm.auto_decision(root, "Bash", {"command": "az account show && kubectl get pods"}, A2, D)["behavior"] == "allow"

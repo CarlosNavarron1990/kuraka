@@ -48,6 +48,7 @@ HERE = Path(__file__).resolve().parent
 # asked only for what no list settles (an edit under `.claude/`, an unknown command,
 # a command substitution that could hide one).
 
+SYSTEM_BIN = re.compile(r"^/(usr/(local/)?)?s?bin/[\w.+-]+$|^/opt/homebrew/bin/[\w.+-]+$")
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "time", "!", "{", "("}
 CLOSERS = {"fi", "done", "esac", "}", ")"}
 REDIR = re.compile(r"^\d*(>>?|<<?|&>>?|>&|<&)(.*)$")
@@ -125,6 +126,8 @@ def _words(seg: str) -> "tuple[str, list[str]] | None":
         toks = toks[1:]
     if not toks or toks[0] in CLOSERS:
         return "", []
+    if SYSTEM_BIN.match(toks[0]):
+        toks[0] = toks[0].rsplit("/", 1)[1]    # /usr/bin/find is `find` for the lists (guai-azure GUAI-3964: 5 of 7 asks)
     if toks[0] in ("for", "case", "select"):
         return "", []                          # the loop header runs nothing
     words, targets, skip = [], [], False
@@ -207,6 +210,43 @@ def auto_decision(root: Path, tool: str, inp: dict, allow: "list[str]", deny: "l
     return {"behavior": "allow", "updatedInput": inp}
 
 
+# ---------- "aprobar siempre": the person teaches the project's list ----------
+TWO_WORD = {"git", "docker", "npm", "npx", "pnpm", "yarn", "kubectl", "gh", "az", "terraform", "pip", "pip3", "uv",
+            "poetry", "make", "rtk", "brew", "dotnet", "go", "cargo"}
+
+
+def learned_path(root: Path) -> Path:
+    """The project's own list, taught by «aprobar siempre» (personal: .claude/directo/ is not versioned)."""
+    return root / ".claude" / "directo" / "permitir.json"
+
+
+def learn(root: Path, cmd: str, allow: "list[str]", deny: "list[str]") -> "list[str]":
+    """Rules for the parts of `cmd` no list covered, added to the project's taught list. A denied part is never
+    learned (the deny list wins anyway); an edit or a `$( )` cannot be generalised and teaches nothing."""
+    segs = segments(cmd) or []
+    new = []
+    for seg in segs:
+        w = _words(seg)
+        if not w or not w[0]:
+            continue
+        words = w[0].split()
+        if _rule_hits(w[0], allow) or _rule_hits(w[0], deny) or _file_cmd_ok(w[0]):
+            continue
+        head = " ".join(words[:2]) if words[0] in TWO_WORD and len(words) > 1 else words[0]
+        rule = f"Bash({head}:*)"
+        if rule not in new:
+            new.append(rule)
+    if new:
+        p = learned_path(root)
+        try:
+            have = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
+        except Exception:
+            have = []
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(sorted(set(have) | set(new)), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return new
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -250,6 +290,11 @@ def ask(root: Path, req: str, tool: str, inp: dict, wait: float) -> dict:
                 continue
             ok = ans.get("decision") == "aprobar"
             row.update(estado="aprobado" if ok else "rechazado", respondido_en=now(), nota=ans.get("nota", ""))
+            if ok and ans.get("siempre") and tool == "Bash":
+                try:
+                    row["aprendido"] = learn(root, str(inp.get("command") or ""), *_relay_lists(root))
+                except Exception as e:  # noqa: BLE001 — the approval stands even if the lesson fails
+                    row["aprendido_error"] = str(e)
             req_p.write_text(json.dumps(row, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             if ok:
                 return {"behavior": "allow", "updatedInput": inp}
@@ -278,8 +323,8 @@ class Server:
         tool = str(args.get("tool_name") or "")
         inp = args.get("input") if isinstance(args.get("input"), dict) else {}
         try:
-            if self.lists is None:
-                self.lists = _relay_lists(self.root)
+            # re-read every call: «aprobar siempre» teaches the list while the session runs
+            self.lists = _relay_lists(self.root)
             verdict = auto_decision(self.root, tool, inp, *self.lists)
             if verdict is not None:
                 d = folder(self.root, self.req)
