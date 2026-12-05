@@ -135,11 +135,16 @@ const SEV = (w: string): 'blocking' | 'important' | 'minor' =>
   /BLOCKER|CRITICAL|BLOQUE/i.test(w) ? 'blocking' : /IMPORTANT|HIGH|MAJOR/i.test(w) ? 'important' : 'minor'
 function findingsOf(body: string): { blocking: number; important: number; minor: number } {
   const n = { blocking: 0, important: 0, minor: 0 }
-  const head = body.split('\n').slice(0, 15).join('\n')
+  // el resumen va junto al veredicto, arriba o al final del informe (revisor-observaciones:
+  // «VEREDICTO: CON OBSERVACIONES (1 IMPORTANT, 6 MINOR)» en la última línea)
+  const vline = body.split('\n').filter(l => /Verdict|Veredicto/i.test(l)).join('\n')
+  const head = vline || body.split('\n').slice(0, 15).join('\n')
   const summ = [...head.matchAll(/(\d+)\s*(BLOCKERS?|CRITICAL|IMPORTANTS?|HIGH|MEDIUM|MINOR|SUGGESTIONS?|NITS?|LOW)\b/gi)]
   if (summ.length) { summ.forEach(m => { n[SEV(m[2]!)] += Number(m[1]) }); return n }
   const rows = [...body.matchAll(/^\|\s*\d+\s*\|\s*\**\s*(BLOCKER|CRITICAL|IMPORTANT|HIGH|MEDIUM|MINOR|SUGGESTION|NIT|LOW)/gim)]
   if (rows.length) { rows.forEach(m => { n[SEV(m[1]!)] += 1 }); return n }
+  const named = [...body.matchAll(/^\s*[-*]?\s*\*\*(BLOCKER|CRITICAL|IMPORTANT|HIGH|MEDIUM|MINOR|SUGGESTION|NIT|LOW)\s+\d+\b/gim)]
+  if (named.length) { named.forEach(m => { n[SEV(m[1]!)] += 1 }); return n }
   for (const m of body.matchAll(/^\s*[-*]?\s*\*\*([BIS])\d+[.:)]/gm)) n[m[1] === 'B' ? 'blocking' : m[1] === 'I' ? 'important' : 'minor'] += 1
   return n
 }
@@ -153,7 +158,8 @@ function obsText(r: { blocking: number; important: number; minor: number }): str
 
 // La tabla del REQ «## Observaciones de la revisión» (| revisor | # | severidad | observación | estado |):
 // por revisor, cuántas lleva resueltas de las que anotó la sesión.
-const DONE = /resuelt|corregid|hecho|aplicad|descartad|fixed|done|✓|✅/i
+// cerrada = la sesión la arregló, la descartó con motivo o la dejó en manos del usuario / de otro ticket
+const DONE = /resuelt|corregid|hecho|aplicad|descartad|fixed|done|✓|✅|al usuario|decisi[oó]n del usuario|queda para|otro ticket|fuera de alcance/i
 function trackedOf(md: string, agent: string): { done: number; tracked: number } {
   let done = 0, tracked = 0
   for (const l of section(md, /Observaciones/i)) {
@@ -566,6 +572,7 @@ export const register: Register = (on, options) => {
       const v = r?.verdict || ''
       const ronda = r && r.round > 1 ? ` · r${r.round}` : ''
       const st = !r ? (s.relayRunning && s.gatesPartial ? ['pendiente', 'subtle'] : ['sin informe', 'subtle'])
+        : !v.startsWith('APPROVED') && r.tracked && r.done >= r.tracked ? [`✓ cambios resueltos${ronda}`, 'success']
         : v.startsWith('APPROVED') ? [`✓ ${v === 'APPROVED' ? 'aprobado' : `aprobado con ${v.slice(14).toLowerCase().replace(/_/g, ' ').replace('notes', 'notas').replace('minor', 'menores')}`}${ronda}`, 'success']
         : v === 'CHANGES_REQUIRED' ? [`● pidió cambios${ronda}`, 'warning'] : v ? [`● ${v.toLowerCase().replace(/_/g, ' ')}${ronda}`, 'warning']
         : r.conf === 'LOW' ? ['● confianza baja', 'warning'] : ['● sin veredicto', 'warning']

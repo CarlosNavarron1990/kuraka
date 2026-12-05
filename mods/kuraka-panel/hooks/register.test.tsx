@@ -165,3 +165,24 @@ test('cada revisor muestra su ronda, sus observaciones y cuántas van resueltas'
   expect((await ui.find({ type: 'Text', text: /1 con cambios abiertos/ }))).toBeTruthy()
   await ui.unmount()
 })
+
+test('las observaciones resueltas ponen la tarjeta en verde y se cuentan con el formato «IMPORTANT 1 ·»', async ($, on) => {
+  // guai-azure 3964: revisor-observaciones numera «**IMPORTANT 1 · …**» y resume al FINAL del informe;
+  // el panel contaba 0 y las tarjetas seguían «pidió cambios» con todo resuelto.
+  const files: Record<string, string> = {
+    ...FILES,
+    [`./docs/process/${REQ}.md`]: `# ${REQ}\n## Estado\nok\n## Observaciones de la revisión\n| revisor | # | severidad | observación | estado |\n|---|---|---|---|---|\n| architect-reviewer | B1 | BLOCKER | a | resuelto (x.py:1) |\n| revisor-observaciones | 1 | IMPORTANT | b | resuelto: queda para la #394 por decisión del usuario |\n| revisor-observaciones | 2 | MINOR | c | aplicado |\n`,
+    [`./docs/process/reviews/${REQ}-architect-reviewer.md`]: '# Diseño\n**Veredicto: CAMBIOS REQUERIDOS** (1 BLOCKER).\n',
+    [`./docs/process/reviews/${REQ}-revisor-observaciones.md`]: '# Revisor\nIntro.\n'.repeat(10) + '## Hallazgos\n**IMPORTANT 1 · uno**\n**MINOR 2 · dos**\n\nVEREDICTO: CON OBSERVACIONES (1 IMPORTANT, 1 MINOR)\n',
+  }
+  const dirs = { ...DIRS, './docs/process/reviews': [`${REQ}-architect-reviewer.md`, `${REQ}-revisor-observaciones.md`] }
+  engine(on, files, dirs)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE as any)
+  expect((await ui.find({ type: 'Text', text: /2 obs · 1 imp 1 men/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /resueltas 2\/2/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /resueltas 1\/1/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /✓ cambios resueltos/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /en verde/ }))).toBeTruthy()
+  await ui.unmount()
+})

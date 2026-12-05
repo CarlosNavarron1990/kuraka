@@ -33,6 +33,9 @@ que con la N = la integración funcionó.
   `## Observaciones de la revisión` que Directo §4 pide llevar al día. El veredicto en castellano («Veredicto: CAMBIOS
   REQUERIDOS», «Confianza ALTA») ya no sale «sin veredicto» y `APPROVED_WITH_MINOR` sale en verde. La cabecera dice
   cuántos revisores tienen cambios abiertos o «en verde».
+  Corregido tras usarlo en 3964: con todas sus filas cerradas la tarjeta pasa a «✓ cambios resueltos» en verde (el
+  informe guardado es literal y seguía diciendo «pidió cambios»); cuenta el formato «**IMPORTANT 1 · …**» con el
+  resumen al final del informe (revisor-observaciones); «queda para otro ticket / decisión del usuario» cuenta como cerrada.
 
 - **Revisión de GUAI-3964 (guai-azure, 2026-12-04)**: primera ronda, 0 ajustes, 2 subagentes, 315K tokens de
   subagentes (mediana anterior del proyecto: 10 y 1,56M). Dos fricciones corregidas: (1) `kuraka-gates` borra los
