@@ -176,6 +176,10 @@ python3 kuraka-gates.py <root> --req REQ [--todo]                              #
 #   over `workflow.max_lineas_ciclo` (2000). kuraka-close, for Directo, also demands acceptance tests locked before the
 #   code (--sin-pruebas-bloqueadas), the e2e-tester when screens changed (--sin-e2e) and an architect-reviewer pass on
 #   the REQ for an L cycle or one with a migration (--sin-diseno) — the user's waivers, never the session's.
+#   It also demands every review finding written and closed in the REQ's `## Observaciones de la revisión` table
+#   (--sin-observaciones-resueltas), a report from each `workflow.revisores_extra` agent (--sin-revisor-extra) and gates
+#   measured over the code being closed; meta.yaml gets observaciones / observaciones_resueltas / rondas_revision.
+#   Work after a close is re-closed: the hook-derived telemetry is re-derived on every run.
 #   The context cut is 60% of the session model's window (kuraka_common.model_window: 1M for the current models,
 #   200K for Haiku 4.5 and older) unless `workflow.corte_contexto` pins it; relay sessions run on Opus
 #   (`workflow.relevo_modelo`). Relay sessions launch NO subagents (denied: a -p

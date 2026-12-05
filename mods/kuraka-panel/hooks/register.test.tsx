@@ -183,6 +183,6 @@ test('las observaciones resueltas ponen la tarjeta en verde y se cuentan con el 
   expect((await ui.find({ type: 'Text', text: /resueltas 2\/2/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /resueltas 1\/1/ }))).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /✓ cambios resueltos/ }))).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /en verde/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /en verde · 3\/3 resueltas en el ciclo/ }))).toBeTruthy()
   await ui.unmount()
 })

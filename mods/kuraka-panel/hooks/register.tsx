@@ -593,6 +593,8 @@ export const register: Register = (on, options) => {
       )
     })
     const asked = s.reviews.filter(r => !r.verdict.startsWith('APPROVED') && !(r.tracked && r.done >= r.tracked)).length
+    const tracked = s.reviews.reduce((a, r) => a + r.tracked, 0)
+    const done = s.reviews.reduce((a, r) => a + r.done, 0)
 
     const band = needsYou
       ? { c: 'error', t: '⏸ TE NECESITA', d: s.permisos.length ? 'aprobá o rechazá el permiso de arriba' : 'respondé la pregunta de arriba' }
@@ -699,7 +701,7 @@ export const register: Register = (on, options) => {
         <Conn lit={s.relayRunning && s.gatesPartial && s.reviews.length < 4} />
         <Box {...boxP}>
           <Box flexDirection="row" justifyContent="space-between">
-            <Text bold>REVISORES · {s.reviews.length ? `${s.reviews.length} entregaron${asked ? ` · ${asked} con cambios abiertos` : ' · en verde'}` : 'todavía no'}</Text>
+            <Text bold>REVISORES · {s.reviews.length ? `${s.reviews.length} entregaron${asked ? ` · ${asked} con cambios abiertos` : ' · en verde'}${tracked ? ` · ${done}/${tracked} resueltas en el ciclo` : ''}` : 'todavía no'}</Text>
             <Text dimColor>en paralelo, sobre el diff</Text>
           </Box>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>{cards}</Box>

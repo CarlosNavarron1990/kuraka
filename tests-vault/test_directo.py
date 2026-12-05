@@ -374,3 +374,46 @@ def test_preflight_warns_when_the_session_is_already_heavy(tmp_path):
     r = subprocess.run([sys.executable, str(VAULT / "kuraka-preflight.py"), str(proj), "--vault", str(tmp_path / "v"),
                         "--req", "REQ-20261128-X", "--mode", "directo"], capture_output=True, text=True, env=env)
     assert "~420K tokens de contexto" in r.stdout and "sesión nueva" in r.stdout
+
+
+def test_close_demands_the_review_findings_resolved_and_written_in_the_req(tmp_path):
+    """guai-azure 3964 closed before the project's reviewer ran and 22 findings were fixed after the close:
+    the resolution belongs to the cycle — written in the REQ's table, measured in meta.yaml."""
+    req = "REQ-20261204-GUAI-3964"
+    store, proj, dp = _directo_project(tmp_path, req)
+    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps({"mode": "directo", "cycle_id": req,
+                                                                          "status": "active"}))
+    (dp / "reviews" / f"{req}-revisor-observaciones.md").write_text(
+        "# R\n**IMPORTANT 1 · a**\n**MINOR 2 · b**\n\nVEREDICTO: CON OBSERVACIONES (1 IMPORTANT, 1 MINOR)\n")
+    r = _close(proj, store, req, "--no-backup", "--sin-aceptacion", "prueba", "--sin-gates-verdes", "prueba")
+    assert r.returncode == 1 and "no las anota en `## Observaciones de la revisión`" in r.stdout, r.stdout
+    (dp / f"{req}.md").write_text("# req\n## Observaciones de la revisión\n| revisor | # | sev | obs | estado |\n"
+                                  "|---|---|---|---|---|\n| revisor-observaciones | 1 | IMPORTANT | a | abierta |\n"
+                                  "| revisor-observaciones | 2 | MINOR | b | aplicado |\n")
+    r = _close(proj, store, req, "--no-backup", "--sin-aceptacion", "prueba", "--sin-gates-verdes", "prueba")
+    assert r.returncode == 1 and "1 de 2 observación(es) siguen abiertas" in r.stdout, r.stdout
+    (dp / f"{req}.md").write_text((dp / f"{req}.md").read_text().replace("| abierta |", "| resuelta (x.py:3) |"))
+    r = _close(proj, store, req, "--no-backup", "--sin-aceptacion", "prueba", "--sin-gates-verdes", "prueba")
+    assert "revisor-observaciones: 2/2 observación(es) resueltas" in r.stdout, r.stdout
+    assert "Observaciones" not in "".join(l for l in r.stdout.splitlines() if "✗" in l)
+
+
+def test_close_demands_the_projects_extra_reviewer(tmp_path):
+    req = "REQ-20261204-GUAI-3965"
+    store, proj, dp = _directo_project(tmp_path, req)
+    (proj / "kuraka.config.yaml").write_text("project:\n  name: app\nworkflow:\n  revisores_extra: revisor-observaciones\n")
+    (proj / ".claude" / "directo" / f"{req}.json").write_text(json.dumps({"mode": "directo", "cycle_id": req,
+                                                                          "status": "active"}))
+    r = _close(proj, store, req, "--no-backup", "--sin-aceptacion", "prueba", "--sin-gates-verdes", "prueba")
+    assert r.returncode == 1 and "`revisor-observaciones` (workflow.revisores_extra) no revisó" in r.stdout, r.stdout
+
+
+def test_revision_numbers_reach_meta_yaml(tmp_path):
+    d = tmp_path / "c"
+    d.mkdir()
+    (d / "meta.yaml").write_text("req: R\n")
+    (d / f"R{kc.TELEMETRY_SUFFIX}").write_text(json.dumps({"source": "hook-derived", "mode": "directo", "runs": [],
+                                                           "revision": {"observaciones": 27, "resueltas": 27, "rondas": 2}}))
+    kc._attach_metrics(d)
+    meta = (d / "meta.yaml").read_text()
+    assert "observaciones: 27" in meta and "observaciones_resueltas: 27" in meta and "rondas_revision: 2" in meta

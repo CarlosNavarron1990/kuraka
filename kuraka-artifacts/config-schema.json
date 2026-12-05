@@ -288,6 +288,10 @@
           "description": "Optional. Extra Bash permission rules for relay sessions, comma separated, e.g. Bash(terraform plan:*).",
           "type": "string"
         },
+        "revisores_extra": {
+          "description": "Optional. The project's own reviewer agents (comma separated, e.g. revisor-observaciones) that Directo launches in §4 with the others; kuraka-close refuses the cycle without their report (--sin-revisor-extra is the user's waiver).",
+          "type": "string"
+        },
         "relevo_modelo": {
           "description": "Optional. Model of the relay sessions, which write the code. Default opus.",
           "type": "string"

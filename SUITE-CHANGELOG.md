@@ -27,6 +27,17 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **La resolución de las observaciones es parte del ciclo Directo (guai-azure 3964, 2026-12-05)**: el ciclo cerró con
+  2 revisores y «0 retrabajo»; después corrió el revisor del proyecto y se arreglaron 22 observaciones que ningún número
+  vio. Ahora `kuraka-close`, en Directo: exige que cada revisor que no aprobó en su última ronda tenga sus observaciones
+  en la tabla `## Observaciones de la revisión` del REQ y ninguna abierta (`--sin-observaciones-resueltas`); exige el
+  informe de cada revisor de `workflow.revisores_extra` (`--sin-revisor-extra`); rechaza si el código cambió después de
+  los últimos gates; avisa si el usuario aceptó antes de la última revisión; re-deriva la telemetría propia en cada
+  cierre (un segundo cierre cuenta lo hecho después del primero) y lleva a `meta.yaml` `observaciones`,
+  `observaciones_resueltas` y `rondas_revision` (`kuraka_common.review_status`, la misma lectura del panel). Directo §4
+  lanza los revisores del proyecto con los demás; §5 va después de resolverlo todo. Panel 0.2.1: la cabecera de
+  revisores suma «N/M resueltas en el ciclo».
+
 - **El panel nunca se actualizaba (2026-12-04)**: Claude Code corre el plugin desde una copia en
   `<config>/plugins/cache/kuraka/kuraka-panel/<versión>/` y solo la renueva cuando cambia la versión; quedó en 0.1.0
   en las dos cuentas del usuario mientras el botón Aprobar y los conteos de revisores se arreglaban en el vault. Panel

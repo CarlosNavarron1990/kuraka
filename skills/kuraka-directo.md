@@ -315,6 +315,13 @@ nobody but the author looked at the screens. When §2's concurrency rule applied
 try to break the lock order with a second session: automated reviews approved
 round after round a PR whose late blockers were all races.
 
+**The project's own reviewers go in this same batch.** Every agent listed in
+`workflow.revisores_extra` (a pre-PR reviewer, a domain validator) runs here,
+in parallel with the others — never after the close: guai-azure 3964 closed
+with two reviewers and "0 rework", then ran its pre-PR reviewer and fixed 22
+findings that no cycle number saw. `kuraka-close` refuses a cycle without
+their report (`--sin-revisor-extra "motivo"` is the user's waiver).
+
 Persist each report verbatim as
 `${architecture.paths.docs_process_root}/reviews/<REQ>-<agent>.md` (reviewers
 have no Write tool; a second pass is `<REQ>-<agent>-r2.md`). Wait for ALL the
@@ -459,6 +466,13 @@ scenarios under `## Para recorrer con pantalla` and say in the `listo` note
 that the walk is pending. The interactive session runs both.
 
 ## 5. The user validates
+
+**Only after §4 is finished**: every finding resolved in the REQ's table and the
+full gates green over the fixed code. The user walks the tree that will ship;
+an acceptance before the fixes walked a different program (`kuraka-close`
+warns). If anything reaches the cycle after the close — a late reviewer, a
+fix — it is still this cycle: add its rows to the table, re-run the gates and
+run `kuraka-close` again; the archive and its numbers are rewritten.
 
 Present the outcome and walk the agreed scenarios with the user. Every
 adjustment they ask for is recorded verbatim before code moves:

@@ -67,6 +67,28 @@ def _gates_mod():
     return mod
 
 
+_PRE = None
+
+
+def kc_pre():
+    global _PRE
+    if _PRE is None:
+        spec = importlib.util.spec_from_file_location("kuraka_pre_c", HERE / "kuraka-preflight.py")
+        _PRE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_PRE)
+    return _PRE
+
+
+def _write_revision(telem_dir: Path, req: str, revision: dict) -> None:
+    """Stamp the review's findings/resolutions into the cycle's telemetry JSON (meta.yaml takes them from there)."""
+    f = telem_dir / f"{req}{kc.TELEMETRY_SUFFIX}"
+    data = _read_json(f) if f.is_file() else {}
+    if not data or data.get("revision") == revision:
+        return
+    data["revision"] = revision
+    f.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def directo_scope(root: Path, req: str) -> dict:
     """What the cycle touched that asks for more than one reviewer: screens and migrations."""
     g = _gates_mod()
@@ -198,6 +220,10 @@ def main() -> int:
                     help="Directo: cerrar aunque el cambio tocó pantallas y el e2e-tester no las recorrió")
     ap.add_argument("--sin-diseno", default="", metavar="MOTIVO",
                     help="Directo: cerrar un ciclo L o con migración sin revisión de diseño previa")
+    ap.add_argument("--sin-observaciones-resueltas", default="", metavar="MOTIVO",
+                    help="cerrar con observaciones de los revisores abiertas o sin anotar en el REQ (decisión del usuario)")
+    ap.add_argument("--sin-revisor-extra", default="", metavar="MOTIVO",
+                    help="cerrar sin el informe de un revisor de workflow.revisores_extra (decisión del usuario)")
     ap.add_argument("--sin-aceptacion", default="", metavar="MOTIVO",
                     help="cerrar aunque el usuario no haya aceptado (queda registrado)")
     ap.add_argument("--allow-incomplete-retro", action="store_true")
@@ -312,6 +338,8 @@ def main() -> int:
     costed = [r for r in hruns if r.get("total_tokens") is not None]
     lost = [r for r in hruns if r.get("lost")]
     curated = kc._find_telemetry(req, [telem_dir], retro or (root / docs_root / "x" / "y"))
+    if curated is not None and _read_json(curated).get("source") == "hook-derived":
+        curated = None     # ours, not curated: re-derived on every close, so work after a first close is counted
     # The main session's own spend, from its transcript: the orchestrator of a
     # delegated cycle (about half its cost, invisible to subagent telemetry) or
     # the executor in Directo. Only when the cycle's sessions are known.
@@ -429,6 +457,62 @@ def main() -> int:
                 demand(did("architect-reviewer"), args.sin_diseno, "--sin-diseno",
                        f"{why} sin revisión de diseño antes del código (`architect-reviewer` sobre el REQ)",
                        f"diseño revisado antes del código ({why})")
+        # The project's own reviewers (workflow.revisores_extra, e.g. a pre-PR reviewer) belong to §4, not after the
+        # close: guai-azure 3964 closed first and then ran revisor-observaciones and fixed 22 findings unmeasured.
+        try:
+            cfgs = kc_pre().config_scalars((root / "kuraka.config.yaml").read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            cfgs = {}
+        for extra in [x.strip() for x in str(cfgs.get("workflow.revisores_extra") or "").strip("[]").split(",") if x.strip()]:
+            demand(did(extra), args.sin_revisor_extra, "--sin-revisor-extra",
+                   f"`{extra}` (workflow.revisores_extra) no revisó el ciclo — va en §4 con los demás revisores",
+                   f"{extra} revisó el ciclo")
+        # Every finding is resolved INSIDE the cycle and written down: the REQ's `## Observaciones de la revisión`
+        # (the table the panel reads). A reviewer that approved in its last round needs nothing more.
+        req_md_p = root / docs_root / f"{req}.md"
+        req_md = req_md_p.read_text(encoding="utf-8", errors="ignore") if req_md_p.is_file() else ""
+        status = kc.review_status(reviews_dir, req, req_md)
+        for agent, st in sorted(status.items()):
+            total = st["blocking"] + st["important"] + st["minor"]
+            if st["approved"] and not st["open"]:
+                continue
+            if st["tracked"] == 0 and (st["blocking"] + st["important"]) > 0:
+                demand(False, args.sin_observaciones_resueltas, "--sin-observaciones-resueltas",
+                       f"{agent} dejó {total} observación(es) ({st['blocking']} bloq, {st['important']} imp) y el REQ "
+                       "no las anota en `## Observaciones de la revisión` (| revisor | # | severidad | observación | "
+                       "estado |)", "")
+            elif st["open"]:
+                demand(False, args.sin_observaciones_resueltas, "--sin-observaciones-resueltas",
+                       f"{agent}: {st['open']} de {st['tracked']} observación(es) siguen abiertas en el REQ", "")
+            elif st["tracked"]:
+                oks.append(f"{agent}: {st['done']}/{st['tracked']} observación(es) resueltas")
+        revision = {"observaciones": sum(st["tracked"] or (st["blocking"] + st["important"] + st["minor"])
+                                         for st in status.values()),
+                    "resueltas": sum(st["done"] for st in status.values()),
+                    "rondas": max((st["round"] for st in status.values()), default=0)}
+        # the last gates must have measured the code being closed: fixes after them are unmeasured code
+        if measured.get("code"):
+            try:
+                now_code = kc_pre().code_fingerprint(root)
+            except Exception:
+                now_code = ""
+            if now_code and now_code != measured["code"]:
+                msg = "el código cambió después de los últimos gates (arreglos de la revisión sin medir)"
+                if args.sin_gates_verdes.strip():
+                    warns.append(f"Directo: {msg} — aceptado: {args.sin_gates_verdes.strip()}")
+                else:
+                    blockers.append(f"Directo: {msg} — `kuraka-gates.py --req <REQ>`, o --sin-gates-verdes \"motivo\"")
+        acc_ts = str(aj.get("aceptado_ts") or "")
+        last_fix = max([p_.stat().st_mtime for p_ in reviews_dir.glob(f"{req}-*.md")] or [0]) if reviews_dir.is_dir() else 0
+        if acc_ts and last_fix:
+            try:
+                from datetime import datetime as _dt
+                if _dt.fromisoformat(acc_ts.replace("Z", "+00:00")).timestamp() < last_fix - 60:
+                    warns.append("Directo: el usuario aceptó ANTES de la última revisión: recorrió un árbol anterior a "
+                                 "los arreglos — §5 va después de §4")
+            except ValueError:
+                pass
+        _write_revision(telem_dir, req, revision)
         third = sorted(f.name for f in reviews_dir.glob(f"{req}-*-r[3-9].md")) if reviews_dir.is_dir() else []
         if third:
             warns.append(f"Directo: {len(third)} revisión(es) en una tercera ronda o más ({third[0]}): el tope es dos; "
@@ -484,7 +568,9 @@ def main() -> int:
     tok = f"{int(tok) / 1e6:.2f}M" if tok.isdigit() else tok
     print(f"✅ {req} cerrado · veredicto {g('verdict')} · modo {g('mode')} · tamaño {g('size')} · "
           f"{g('invocaciones')} invocación(es) · {g('retrabajo')} de retrabajo · {tok} tokens · "
-          f"aceptación {g('aceptacion')}")
+          f"aceptación {g('aceptacion')}"
+          + (f" · {g('observaciones_resueltas')}/{g('observaciones')} observación(es) resueltas"
+             if g('observaciones') not in ("—", "0") else ""))
     return 0
 
 

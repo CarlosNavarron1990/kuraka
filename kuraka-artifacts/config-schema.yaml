@@ -314,6 +314,10 @@ workflow:
   # 60% of the session model's window (600000 on the 1M models).
   # corte_contexto: 600000
 
+  # Optional. The project's own reviewers, launched in Directo §4 with the others; kuraka-close
+  # demands their report (--sin-revisor-extra is the user's waiver).
+  # revisores_extra: revisor-observaciones
+
   # Optional. Model of the relay sessions (they write the code). Default opus.
   # relevo_modelo: opus
 

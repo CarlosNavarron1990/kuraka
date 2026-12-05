@@ -1677,7 +1677,8 @@ _REWORK_RE = re.compile(
     r"fix|delta|retry|re-?run|reintento|rework|retrabajo|round|ronda|iter", re.I)
 METRIC_KEYS = ("mode", "mode_raw", "size", "invocaciones", "retrabajo", "tokens_total",
                "telemetria", "sesion_entrada", "sesion_cache_escritura",
-               "sesion_cache_lectura", "sesion_salida", "sesion_turnos")
+               "sesion_cache_lectura", "sesion_salida", "sesion_turnos",
+               "observaciones", "observaciones_resueltas", "rondas_revision")
 
 
 SESSION_SPEND_KEYS = ("input", "cache_write", "cache_read", "output", "turns")
@@ -1839,6 +1840,97 @@ def blocking_reviews(reviews_dir: Path, req: str) -> dict:
             continue
         if REVIEW_BLOCKING_RE.search(text):
             out.setdefault(agent, []).append(p.name)
+    return out
+
+
+# --- review findings and their resolution (Directo §4) -------------------------
+# The same reading the Kuraka panel does (mods/kuraka-panel register.tsx: verdictOf/findingsOf/trackedOf), so the
+# close and the panel never disagree. guai-azure 3964 closed with 2 reviewers and "0 rework" BEFORE the project's
+# own reviewer ran and 22 findings were fixed: the resolution happened outside the cycle and nothing measured it.
+_ES_VERDICT = ((r"^CAMBIOS", "CHANGES_REQUIRED"), (r"^APROBADO_CON", "APPROVED_WITH_NOTES"), (r"^APROBADO", "APPROVED"),
+               (r"^RECHAZ", "REJECTED"), (r"^BLOQUE", "BLOCKED"))
+_SEV_WORDS = r"(BLOCKERS?|CRITICAL|IMPORTANTS?|HIGH|MAJOR|MEDIUM|MINOR|SUGGESTIONS?|NITS?|LOW)"
+_OBS_DONE = re.compile(r"resuelt|corregid|hecho|aplicad|descartad|fixed|done|✓|✅|al usuario|decisi[oó]n del usuario|"
+                       r"queda para|otro ticket|fuera de alcance", re.I)
+
+
+def _sev(word: str) -> str:
+    w = word.upper()
+    return "blocking" if re.search(r"BLOCKER|CRITICAL|BLOQUE", w) else \
+        "important" if re.search(r"IMPORTANT|HIGH|MAJOR", w) else "minor"
+
+
+def review_verdict(body: str) -> str:
+    m = re.search(r"(?:Verdict|Veredicto):?\**:?\s*\**\s*([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ_ ]{3,})", body, re.I) or \
+        re.search(r"\b(APPROVED_WITH_[A-Z]+|APPROVED|CHANGES_REQUIRED|REJECTED|BLOCKED)(?![A-Za-z])", body)
+    v = re.sub(r"\s+", "_", (m.group(1) if m else "").strip().upper())
+    return next((to for pat, to in _ES_VERDICT if re.match(pat, v)), v)
+
+
+def review_findings(body: str) -> dict:
+    n = {"blocking": 0, "important": 0, "minor": 0}
+    lines = body.splitlines()
+    head = "\n".join(l for l in lines if re.search(r"Verdict|Veredicto", l, re.I)) or "\n".join(lines[:15])
+    summ = re.findall(r"(\d+)\s*" + _SEV_WORDS + r"\b", head, re.I)
+    if summ:
+        for k, w in summ:
+            n[_sev(w)] += int(k)
+        return n
+    rows = re.findall(r"^\|\s*\d+\s*\|\s*\**\s*(BLOCKER|CRITICAL|IMPORTANT|HIGH|MEDIUM|MINOR|SUGGESTION|NIT|LOW)", body, re.I | re.M)
+    named = re.findall(r"^\s*[-*]?\s*\*\*(BLOCKER|CRITICAL|IMPORTANT|HIGH|MEDIUM|MINOR|SUGGESTION|NIT|LOW)\s+\d+\b", body, re.I | re.M)
+    for w in rows or named:
+        n[_sev(w)] += 1
+    if not (rows or named):
+        for k in re.findall(r"^\s*[-*]?\s*\*\*([BIS])\d+[.:)]", body, re.M):
+            n["blocking" if k == "B" else "important" if k == "I" else "minor"] += 1
+    return n
+
+
+def observations_table(req_md: str) -> list:
+    """Rows of the REQ's last `## Observaciones…` section: [(reviewer cell, state cell)]."""
+    out, inside = [], False
+    for l in req_md.splitlines():
+        if l.startswith("## "):
+            inside = bool(re.search(r"Observaciones", l, re.I))
+            if inside:
+                out = []
+            continue
+        t = l.strip()
+        if not inside or not t.startswith("|") or re.fullmatch(r"\|[\s:|-]+\|", t):
+            continue
+        cells = [c.strip() for c in t.strip("|").split("|")]
+        if len(cells) >= 2 and cells[0].lower() not in ("revisor", "reviewer", "agente"):
+            out.append((cells[0], cells[-1]))
+    return out
+
+
+def review_status(reviews_dir: Path, req: str, req_md: str = "") -> dict:
+    """{agent: {round, verdict, blocking, important, minor, tracked, done, open, approved}} — one entry per
+    reviewer, its latest round (`<REQ>-<agent>-r2.md`) wins; tracked/done from the REQ's observations table."""
+    out: dict = {}
+    if not reviews_dir.is_dir():
+        return out
+    for p in sorted(reviews_dir.glob(f"{req}-*.md")):
+        if p.name.startswith("._"):
+            continue
+        stem = p.stem[len(req) + 1:]
+        m = re.match(r"^(.*?)-r(\d+)$", stem)
+        agent, rnd = (m.group(1), int(m.group(2))) if m else (stem, 1)
+        if agent in out and out[agent]["round"] >= rnd:
+            continue
+        try:
+            body = p.read_text(encoding="utf-8", errors="ignore")[:60000]
+        except OSError:
+            continue
+        v = review_verdict(body)
+        out[agent] = {"round": rnd, "verdict": v, "approved": v.startswith("APPROVED"), **review_findings(body)}
+    rows = observations_table(req_md)
+    for agent, st in out.items():
+        key = re.sub(r"-reviewer$|-tester$", "", agent).lower()
+        mine = [state for who, state in rows if key in who.lower()]
+        st["tracked"] = len(mine)
+        st["done"] = sum(1 for x in mine if _OBS_DONE.search(x))
+        st["open"] = st["tracked"] - st["done"]
     return out
 
 
@@ -2011,6 +2103,9 @@ def cycle_metrics(telemetry: "Path | None") -> dict:
     main = data.get("main_session")
     if isinstance(main, dict) and main.get("turns"):
         out["sesion"] = {k: int(main.get(k) or 0) for k in SESSION_SPEND_KEYS}
+    rev = data.get("revision")
+    if isinstance(rev, dict):   # Directo §4: findings left by the reviewers and how many the cycle closed
+        out["revision"] = {k: int(rev.get(k) or 0) for k in ("observaciones", "resueltas", "rondas")}
     return out
 
 
@@ -2038,6 +2133,10 @@ def _attach_metrics(dest: Path) -> bool:
             lines += [f'sesion_entrada: {s["input"]}', f'sesion_cache_escritura: {s["cache_write"]}',
                       f'sesion_cache_lectura: {s["cache_read"]}', f'sesion_salida: {s["output"]}',
                       f'sesion_turnos: {s["turns"]}']
+        rv = m.get("revision")
+        if rv:
+            lines += [f'observaciones: {rv["observaciones"]}', f'observaciones_resueltas: {rv["resueltas"]}',
+                      f'rondas_revision: {rv["rondas"]}']
     new = "\n".join(lines) + "\n"
     if new == text:
         return False
