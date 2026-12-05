@@ -318,7 +318,13 @@ round after round a PR whose late blockers were all races.
 Persist each report verbatim as
 `${architecture.paths.docs_process_root}/reviews/<REQ>-<agent>.md` (reviewers
 have no Write tool; a second pass is `<REQ>-<agent>-r2.md`). Wait for ALL the
-reports before editing. Fix every BLOCKER / IMPORTANT / CRITICAL / HIGH
+reports before editing. Then write every finding — the architect's design
+review included — as one row of `## Observaciones de la revisión` in the REQ:
+`| revisor | # | severidad | observación | estado |`, estado `abierta` →
+`resuelta (archivo:línea)` / `descartada (motivo)` / `al usuario`, updated as
+you fix each one. The Kuraka panel reads that table and each reviewer's report
+to show, per reviewer, its round, how many findings it left and how many are
+resolved — without it the user sees "pidió cambios" and no progress. Fix every BLOCKER / IMPORTANT / CRITICAL / HIGH
 yourself, run the tests of what you changed, re-run the reviewer's reproduction
 for a CRITICAL/HIGH, and then run the FULL gates — the cycle's final
 measurement, the one `kuraka-close` reads:

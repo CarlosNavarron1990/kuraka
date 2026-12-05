@@ -1,6 +1,7 @@
 export type GateRow = { name: string; exit: number | null; seconds: number; note: string }
 export type RelayRow = { n: number; minutes: number; cost: number | null; next: string; motivo: string; ctx: number }
-export type ReviewRow = { agent: string; verdict: string; conf: string; at: number }
+export type ReviewRow = { agent: string; verdict: string; conf: string; at: number; round: number
+  blocking: number; important: number; minor: number; done: number; tracked: number }
 export type LogRow = { t: number; who: string; what: string; tone: string }
 export type PermRow = { id: string; resumen: string; detalle: string; at: string }
 

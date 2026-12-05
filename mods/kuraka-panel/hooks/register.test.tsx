@@ -142,3 +142,26 @@ test('un permiso pendiente se ve arriba y se aprueba con un botón', async ($, o
   expect(JSON.parse(text).decision).toBe('aprobar')
   await ui.unmount()
 })
+
+test('cada revisor muestra su ronda, sus observaciones y cuántas van resueltas', async ($, on) => {
+  // guai-azure 3964: el veredicto en castellano se leía «sin veredicto», APPROVED_WITH_MINOR salía en ámbar
+  // y la tarjeta no decía cuántas observaciones había ni si el ciclo las iba resolviendo.
+  const files: Record<string, string> = {
+    ...FILES,
+    [`./docs/process/${REQ}.md`]: `# ${REQ}\n## Estado\nArreglos.\n## Observaciones de la revisión\n| Revisor | # | Severidad | Observación | Estado |\n|---|---|---|---|---|\n| architect-reviewer | B1 | BLOCKER | orden | resuelta |\n| architect-reviewer | B2 | BLOCKER | textos | resuelta |\n| architect-reviewer | I1 | IMPORTANT | columna | abierta |\n`,
+    [`./docs/process/reviews/${REQ}-architect-reviewer.md`]: '# Diseño\n\n**Veredicto: CAMBIOS REQUERIDOS** (2 BLOCKER, 6 IMPORTANT, 4 SUGGESTION).\n## Confianza\nALTA\n',
+    [`./docs/process/reviews/${REQ}-code-reviewer.md`]: '# Code Review\n**Verdict:** CHANGES_REQUIRED\n| 1 | BLOCKER | a |\n',
+    [`./docs/process/reviews/${REQ}-code-reviewer-r2.md`]: '# Code Review\n**Verdict:** APPROVED_WITH_MINOR\n## Findings\n| # | Sev |\n|---|---|\n| 1 | SUGGESTION (MINOR) | x |\n| 2 | SUGGESTION (MINOR) | y |\n',
+  }
+  const dirs = { ...DIRS, './docs/process/reviews': [`${REQ}-architect-reviewer.md`, `${REQ}-code-reviewer.md`, `${REQ}-code-reviewer-r2.md`] }
+  engine(on, files, dirs)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE as any)
+  expect((await ui.find({ type: 'Text', text: /aprobado con menores · r2/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /2 obs · 2 men/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /^● pidió cambios$/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /12 obs · 2 bloq 6 imp 4 men/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /resueltas 2\/3/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /1 con cambios abiertos/ }))).toBeTruthy()
+  await ui.unmount()
+})

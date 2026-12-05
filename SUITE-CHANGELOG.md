@@ -27,6 +27,13 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Panel: los revisores muestran su avance (guai-azure 3964, 2026-12-04)**: cada tarjeta dice su ronda (`r2` toma el
+  lugar de la primera), cuántas observaciones dejó por severidad («12 obs · 2 bloq 6 imp 4 men», leídas del resumen del
+  veredicto, de la tabla de hallazgos o de los ítems `**B1.`) y cuántas van resueltas, leídas de la tabla nueva del REQ
+  `## Observaciones de la revisión` que Directo §4 pide llevar al día. El veredicto en castellano («Veredicto: CAMBIOS
+  REQUERIDOS», «Confianza ALTA») ya no sale «sin veredicto» y `APPROVED_WITH_MINOR` sale en verde. La cabecera dice
+  cuántos revisores tienen cambios abiertos o «en verde».
+
 - **Revisión de GUAI-3964 (guai-azure, 2026-12-04)**: primera ronda, 0 ajustes, 2 subagentes, 315K tokens de
   subagentes (mediana anterior del proyecto: 10 y 1,56M). Dos fricciones corregidas: (1) `kuraka-gates` borra los
   `._*` de macOS (solo los que llevan la cabecera AppleDouble; salta `node_modules`/venvs) antes de los gates — el relevo

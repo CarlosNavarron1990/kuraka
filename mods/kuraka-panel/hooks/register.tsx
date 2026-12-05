@@ -115,13 +115,55 @@ async function typicalCycle($: E, docs: string, req: string): Promise<number> {
   return mem.typical[docs] ?? 0
 }
 
-// El veredicto como lo escribe cada revisor (`**Verdict:** APPROVED_WITH_NOTES (…)`)
-// y su confianza (`## Confidence: LOW` o en la línea siguiente).
+// El veredicto como lo escribe cada revisor (`**Verdict:** APPROVED_WITH_NOTES (…)` o, en castellano,
+// `**Veredicto: CAMBIOS REQUERIDOS**`) y su confianza (`## Confidence: LOW`, `## Confianza` + línea siguiente).
+const ES_VERDICT: [RegExp, string][] = [[/^CAMBIOS/, 'CHANGES_REQUIRED'], [/^APROBADO_CON/, 'APPROVED_WITH_NOTES'],
+  [/^APROBADO/, 'APPROVED'], [/^RECHAZ/, 'REJECTED'], [/^BLOQUE/, 'BLOCKED']]
+const ES_CONF: Record<string, string> = { ALTA: 'HIGH', MEDIA: 'MEDIUM', BAJA: 'LOW' }
 function verdictOf(body: string): { verdict: string; conf: string } {
-  const v = body.match(/Verdict:?\**:?\s*\**\s*([A-Z][A-Z_]{3,})/i)?.[1]
-    ?? body.match(/\b(APPROVED_WITH_NOTES|APPROVED|CHANGES_REQUIRED|REJECTED|BLOCKED|PARTIAL|PARCIAL)(?![A-Za-z])/)?.[1] ?? ''
-  const c = body.match(/Confidence:?\**\s*(?:\n\s*)?(HIGH|MEDIUM|LOW)\b/i)?.[1] ?? ''
-  return { verdict: v.toUpperCase(), conf: c.toUpperCase() }
+  let v = (body.match(/(?:Verdict|Veredicto):?\**:?\s*\**\s*([A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ_ ]{3,})/i)?.[1]
+    ?? body.match(/\b(APPROVED_WITH_[A-Z]+|APPROVED|CHANGES_REQUIRED|REJECTED|BLOCKED|PARTIAL|PARCIAL)(?![A-Za-z])/)?.[1] ?? '')
+    .trim().toUpperCase().replace(/\s+/g, '_')
+  v = ES_VERDICT.find(([re]) => re.test(v))?.[1] ?? v
+  const c = (body.match(/(?:Confidence|Confianza):?\**\s*(?:\n\s*)?(HIGH|MEDIUM|LOW|ALTA|MEDIA|BAJA)\b/i)?.[1] ?? '').toUpperCase()
+  return { verdict: v, conf: ES_CONF[c] ?? c }
+}
+
+// Cuántas observaciones dejó: el resumen del veredicto («2 BLOCKER, 6 IMPORTANT, 4 SUGGESTION»),
+// si no las filas de la tabla de hallazgos (`| 1 | SUGGESTION (MINOR) | …`), si no los ítems `**B1.` / `**I2.`.
+const SEV = (w: string): 'blocking' | 'important' | 'minor' =>
+  /BLOCKER|CRITICAL|BLOQUE/i.test(w) ? 'blocking' : /IMPORTANT|HIGH|MAJOR/i.test(w) ? 'important' : 'minor'
+function findingsOf(body: string): { blocking: number; important: number; minor: number } {
+  const n = { blocking: 0, important: 0, minor: 0 }
+  const head = body.split('\n').slice(0, 15).join('\n')
+  const summ = [...head.matchAll(/(\d+)\s*(BLOCKERS?|CRITICAL|IMPORTANTS?|HIGH|MEDIUM|MINOR|SUGGESTIONS?|NITS?|LOW)\b/gi)]
+  if (summ.length) { summ.forEach(m => { n[SEV(m[2]!)] += Number(m[1]) }); return n }
+  const rows = [...body.matchAll(/^\|\s*\d+\s*\|\s*\**\s*(BLOCKER|CRITICAL|IMPORTANT|HIGH|MEDIUM|MINOR|SUGGESTION|NIT|LOW)/gim)]
+  if (rows.length) { rows.forEach(m => { n[SEV(m[1]!)] += 1 }); return n }
+  for (const m of body.matchAll(/^\s*[-*]?\s*\*\*([BIS])\d+[.:)]/gm)) n[m[1] === 'B' ? 'blocking' : m[1] === 'I' ? 'important' : 'minor'] += 1
+  return n
+}
+
+function obsText(r: { blocking: number; important: number; minor: number }): string {
+  const t = r.blocking + r.important + r.minor
+  if (!t) return ''
+  const parts = [r.blocking && `${r.blocking} bloq`, r.important && `${r.important} imp`, r.minor && `${r.minor} men`].filter(Boolean)
+  return `${t} obs · ${parts.join(' ')}`
+}
+
+// La tabla del REQ «## Observaciones de la revisión» (| revisor | # | severidad | observación | estado |):
+// por revisor, cuántas lleva resueltas de las que anotó la sesión.
+const DONE = /resuelt|corregid|hecho|aplicad|descartad|fixed|done|✓|✅/i
+function trackedOf(md: string, agent: string): { done: number; tracked: number } {
+  let done = 0, tracked = 0
+  for (const l of section(md, /Observaciones/i)) {
+    if (!l.startsWith('|') || /^\|[\s:|-]+\|$/.test(l)) continue
+    const cells = l.split('|').slice(1, -1).map(c => c.trim())
+    if (cells.length < 2 || !cells[0]!.toLowerCase().includes(agent.replace(/-reviewer$|-tester$/, ''))) continue
+    tracked += 1
+    if (DONE.test(cells[cells.length - 1]!)) done += 1
+  }
+  return { done, tracked }
 }
 
 async function snapshot($: E, root: string): Promise<Snap | null> {
@@ -202,12 +244,21 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
     ...((hand?.siguiente === 'usuario' && Array.isArray(hand.pendiente)) ? hand.pendiente : [])]
   const estado = section(md, /^##\s*Estado/i).slice(0, 2)
 
+  // una fila por revisor: su ronda más reciente (`<REQ>-<agente>-r2.md`) manda
   const reviews: ReviewRow[] = []
   try {
     for (const e of await $.fs.list(`${docs}/reviews`)) {
       if (!e.name.startsWith(`${req}-`) || !e.name.endsWith('.md') || e.name.startsWith('._')) continue
+      const stem = e.name.slice(req.length + 1, -3)
+      const rm = stem.match(/^(.*?)-r(\d+)$/)
+      const agent = rm ? rm[1]! : stem
+      const round = rm ? Number(rm[2]) : 1
+      const prev = reviews.findIndex(x => x.agent === agent)
+      if (prev >= 0 && reviews[prev]!.round >= round) continue
       const body = (await text($, `${docs}/reviews/${e.name}`)).slice(0, 60_000)
-      reviews.push({ agent: e.name.slice(req.length + 1, -3), ...verdictOf(body), at: e.mtimeMs })
+      const row = { agent, round, at: e.mtimeMs, ...verdictOf(body), ...findingsOf(body), ...trackedOf(md, agent) }
+      if (prev >= 0) reviews[prev] = row
+      else reviews.push(row)
     }
   } catch { /* sin reviews todavía */ }
 
@@ -253,7 +304,7 @@ async function snapshot($: E, root: string): Promise<Snap | null> {
   })
   permisos.forEach(p => push(p.at, 'relevo', `espera tu permiso: ${p.resumen.replace(/^Bash: /, '').slice(0, 60)}`, 'bad'))
   if (g?.ran_at) push(String(g.ran_at), 'gates', g.green ? (g.partial ? 'rápidos en verde · suite pendiente' : 'todo en verde') : 'en rojo', g.green ? (g.partial ? 'warn' : 'ok') : 'bad')
-  reviews.forEach(r => push(r.at, r.agent, `informe: ${(r.verdict || `confianza ${r.conf}`).toLowerCase().replace(/_/g, ' ')}`, r.verdict.startsWith('APPROVED') ? 'ok' : 'warn'))
+  reviews.forEach(r => push(r.at, r.agent, `informe${r.round > 1 ? ` ronda ${r.round}` : ''}: ${(r.verdict || `confianza ${r.conf}`).toLowerCase().replace(/_/g, ' ')}${obsText(r) ? ` · ${obsText(r)}` : ''}`, r.verdict.startsWith('APPROVED') ? 'ok' : 'warn'))
   aj.forEach(a => push(String(a.ts || ''), 'vos', a.ev === 'aceptar' ? `aceptaste${a.delegada ? ' (delegada)' : ''}` : `ajuste: ${String(a.texto || a.ev).slice(0, 60)}`, a.ev === 'aceptar' ? 'ok' : 'warn'))
   ev.sort((a, b) => a.t - b.t)
 
@@ -513,20 +564,28 @@ export const register: Register = (on, options) => {
     const cards = [...SLOTS, ...extra].map(([agent, name]) => {
       const r = s.reviews.find(x => x.agent === agent)
       const v = r?.verdict || ''
+      const ronda = r && r.round > 1 ? ` · r${r.round}` : ''
       const st = !r ? (s.relayRunning && s.gatesPartial ? ['pendiente', 'subtle'] : ['sin informe', 'subtle'])
-        : v === 'APPROVED' ? ['✓ aprobado', 'success'] : v === 'APPROVED_WITH_NOTES' ? ['✓ aprobado con notas', 'success']
-        : v === 'CHANGES_REQUIRED' ? ['● pidió cambios', 'warning'] : v ? [`● ${v.toLowerCase().replace(/_/g, ' ')}`, 'warning']
+        : v.startsWith('APPROVED') ? [`✓ ${v === 'APPROVED' ? 'aprobado' : `aprobado con ${v.slice(14).toLowerCase().replace(/_/g, ' ').replace('notes', 'notas').replace('minor', 'menores')}`}${ronda}`, 'success']
+        : v === 'CHANGES_REQUIRED' ? [`● pidió cambios${ronda}`, 'warning'] : v ? [`● ${v.toLowerCase().replace(/_/g, ' ')}${ronda}`, 'warning']
         : r.conf === 'LOW' ? ['● confianza baja', 'warning'] : ['● sin veredicto', 'warning']
+      // lo que pidió y lo que va resuelto: verde cuando lo bloqueante está todo resuelto
+      const total = r ? r.blocking + r.important + r.minor : 0
+      const fix = r && r.tracked ? [`resueltas ${r.done}/${r.tracked}`, r.done >= r.tracked ? 'success' : 'warning']
+        : r && (r.blocking + r.important) > 0 && !v.startsWith('APPROVED') ? ['sin anotar en el REQ', 'subtle'] : null
       return (
-        <Box key={agent} borderStyle="round" borderColor={r ? 'subtle' : 'subtle'} paddingX={1} flexDirection="column" width={23} flexShrink={0}>
+        <Box key={agent} borderStyle="round" borderColor={r && !v.startsWith('APPROVED') && !(r.tracked && r.done >= r.tracked) ? 'warning' : 'subtle'} paddingX={1} flexDirection="column" width={23} flexShrink={0}>
           {MASCOT.map(l => <Text key={`${agent}${l}`} color="#D97757" dimColor={!r}>{l}</Text>)}
           <Text bold dimColor={!r}>{name}</Text>
           <Text dimColor wrap="truncate-end">{agent}</Text>
           <Text color={st[1]} wrap="truncate-end">{st[0]}</Text>
-          {r?.conf ? <Text dimColor>confianza {r.conf.toLowerCase()}</Text> : <Text dimColor> </Text>}
+          <Text dimColor={!total} wrap="truncate-end">{r ? (total ? obsText(r) : 'sin observaciones') : ' '}</Text>
+          {fix ? <Text color={fix[1]} wrap="truncate-end">{fix[0]}</Text>
+            : r?.conf ? <Text dimColor>confianza {r.conf.toLowerCase()}</Text> : <Text dimColor> </Text>}
         </Box>
       )
     })
+    const asked = s.reviews.filter(r => !r.verdict.startsWith('APPROVED') && !(r.tracked && r.done >= r.tracked)).length
 
     const band = needsYou
       ? { c: 'error', t: '⏸ TE NECESITA', d: s.permisos.length ? 'aprobá o rechazá el permiso de arriba' : 'respondé la pregunta de arriba' }
@@ -633,7 +692,7 @@ export const register: Register = (on, options) => {
         <Conn lit={s.relayRunning && s.gatesPartial && s.reviews.length < 4} />
         <Box {...boxP}>
           <Box flexDirection="row" justifyContent="space-between">
-            <Text bold>REVISORES · {s.reviews.length ? `${s.reviews.length} entregaron` : 'todavía no'}</Text>
+            <Text bold>REVISORES · {s.reviews.length ? `${s.reviews.length} entregaron${asked ? ` · ${asked} con cambios abiertos` : ' · en verde'}` : 'todavía no'}</Text>
             <Text dimColor>en paralelo, sobre el diff</Text>
           </Box>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>{cards}</Box>
