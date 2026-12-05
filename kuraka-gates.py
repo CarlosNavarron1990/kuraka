@@ -120,6 +120,33 @@ def cycle_size(root: Path, req: str) -> "tuple[int, list[str]] | None":
     return mod.diff_stats(root, base, (kc.config_docs_root(root).strip("/") + "/",) + PROCESS_PATHS)
 
 
+APPLEDOUBLE_MAGIC = b"\x00\x05\x16\x07"
+APPLEDOUBLE_SKIP = {"node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+
+
+def clean_appledouble(root: Path) -> int:
+    """Delete the `._*` files macOS writes next to every file on an exFAT/external disk. They break
+    test discovery, linters and git refs; only files carrying the AppleDouble header are removed, so a
+    real file named `._x` survives (guai-azure 3964: the relay prefixed every command with a
+    `find -delete` for them, and that prefix was most of its permission asks)."""
+    gone = 0
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in APPLEDOUBLE_SKIP]
+        for f in files:
+            if not f.startswith("._"):
+                continue
+            p = Path(d) / f
+            try:
+                with open(p, "rb") as fh:
+                    if fh.read(4) != APPLEDOUBLE_MAGIC:
+                        continue
+                p.unlink()
+                gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 def is_busy(rc: int, out: str) -> bool:
     """The project refused to start the suite because the machine is loaded (not a red)."""
     return rc == BUSY_EXIT or (rc != 0 and bool(BUSY_TEXT.search(out[-4000:])))
@@ -303,6 +330,9 @@ def main(argv: "list[str] | None" = None) -> int:
               f"aplicá lo que pidan ANTES de la suite:")
         for name, title in late:
             print(f"       · {a.platform}/project/lessons-learned/{name}  — {title[:110]}")
+    swept = clean_appledouble(root)
+    if swept:
+        print(f"   🧹 {swept} archivo(s) ._* de macOS (AppleDouble) borrados antes de los gates")
     results = []
     for name, cmd in todo:
         # a suite left for later (deferred) or not started is not a red: it must not block the next one

@@ -27,6 +27,13 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **Revisión de GUAI-3964 (guai-azure, 2026-12-04)**: primera ronda, 0 ajustes, 2 subagentes, 315K tokens de
+  subagentes (mediana anterior del proyecto: 10 y 1,56M). Dos fricciones corregidas: (1) `kuraka-gates` borra los
+  `._*` de macOS (solo los que llevan la cabecera AppleDouble; salta `node_modules`/venvs) antes de los gates — el relevo
+  anteponía un `find -delete` a cada comando y eso fue la mayoría de sus 8 pedidos de permiso (46 de 70 min esperando);
+  (2) Directo §1 pregunta en el primer lote **qué dato decide** cuando el cambio aplica a algunos casos (campo exacto,
+  qué sistema lo llena, valor real, tickets hermanos leídos antes): el criterio de 3964 cambió tres veces.
+
 - **Permisos del relevo en guai-azure (GUAI-3964, 2026-12-04)**: el botón «Aprobar» del panel no dejó ni una respuesta
   (las 6 las escribió la sesión con `--aprobar`) y fallaba en silencio. Ahora el pedido sale de la lista al tocarlo, la
   respuesta se escribe con ruta absoluta y, si no se puede, responde con `kuraka-relevo --aprobar`; siempre avisa qué

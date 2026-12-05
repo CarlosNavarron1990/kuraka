@@ -565,3 +565,31 @@ def _pre_module():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def test_gates_delete_only_real_appledouble_files_and_skip_node_modules(tmp_path):
+    """guai-azure 3964: an external disk leaves `._*` next to every file; the relay prefixed each
+    command with `find -delete` and that prefix was most of its permission asks."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gates_ad", VAULT / "kuraka-gates.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    ad = b"\x00\x05\x16\x07" + b"\x00" * 20
+    (tmp_path / "backend" / "tests").mkdir(parents=True)
+    (tmp_path / ".git" / "refs").mkdir(parents=True)
+    (tmp_path / "node_modules" / "x").mkdir(parents=True)
+    (tmp_path / "backend" / "tests" / "._test_a.py").write_bytes(ad)
+    (tmp_path / ".git" / "refs" / "._main").write_bytes(ad)
+    (tmp_path / "node_modules" / "x" / "._i.js").write_bytes(ad)
+    (tmp_path / "backend" / "._real.txt").write_text("not appledouble")
+    assert m.clean_appledouble(tmp_path) == 2
+    assert not (tmp_path / "backend" / "tests" / "._test_a.py").exists()
+    assert not (tmp_path / ".git" / "refs" / "._main").exists()
+    assert (tmp_path / "node_modules" / "x" / "._i.js").exists()
+    assert (tmp_path / "backend" / "._real.txt").exists()
+
+
+def test_directo_asks_which_data_decides_in_the_first_batch():
+    text = (VAULT / "skills" / "kuraka-directo.md").read_text(encoding="utf-8")
+    assert "**Which data decides?**" in text and "sibling tickets" in text
+    assert "never prefix your commands" in text

@@ -111,7 +111,15 @@ from this list — for each NEW or CHANGED state or outcome:
    `match`) accepts the new one. Grep those lists now; the reviewer greps them
    again (guai-azure 3583: "cannot cancel while POR_CONFIRMAR" and "confirmed
    without a date" surfaced only at the PR).
-7. **What is explicitly out.**
+7. **Which data decides?** When the change applies to SOME cases (a kind of
+   customer, of case, of product), name the exact field that tells them apart,
+   which system fills it (this one, the ERP, another team's service) and an
+   example value from real data — and read the sibling tickets and their PRs
+   first: the rule often already lives in another system. Never infer the
+   criterion from names or free text (guai-azure 3964: the criterion changed
+   three times — damage type, the word «bricos», four ERP trades — because
+   this was asked after the code, not in the first batch).
+8. **What is explicitly out.**
 
 Ask only what changes a contract, an acceptance check or a test; pick the
 conservative default for the rest and list it as an assumption. Together with
@@ -276,7 +284,11 @@ review was about to change. It runs the cheap gates first and does not start the
 suites while one of them is red — or while a lesson your diff activated is
 unread (`📌`: read it, apply it, run the script again). On a red suite it prints
 the failing tests and the path of the whole output: read THAT file; never
-re-run a suite to learn which test failed. If it prints a `✂` line, the session is heavy
+re-run a suite to learn which test failed. It also deletes the macOS
+AppleDouble files (`._*`, only those with the AppleDouble header) an external
+or exFAT disk leaves next to every file — never prefix your commands with a
+`find … -delete` for them (guai-azure 3964: that prefix on every command was
+most of the relay's permission asks). If it prints a `✂` line, the session is heavy
 enough that the rest of the cycle is cheaper in a new one: write `## Estado` in
 the REQ (what is done, what §4 must review, open decisions), tell the user, and
 stop — they continue with `/kuraka-directo --continuar <REQ>`. With a size-S/M
