@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
 from fnmatch import fnmatch
 from pathlib import Path
@@ -323,6 +325,39 @@ def wire_kuraka_panel(platform_dir: Path, want: "bool | None" = None):
     sfile.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     _OWN["panel"] = on
     return True
+
+
+def refresh_panel_caches() -> "list[str]":
+    """Claude Code runs an installed plugin from a COPY under <config>/plugins/cache/<market>/<plugin>/<version>/
+    and only re-copies it when the version changes. The panel stayed on 0.1.0 in both of a user's accounts while
+    three fixes (the Aprobar button, the reviewer counts) sat in the vault: /reload-plugins re-read the stale copy.
+    For every account that has the panel cached without the vault's version, run the marketplace + plugin update.
+    Returns one line per account touched. Never under pytest (it would touch the real home)."""
+    if os.environ.get("PYTEST_CURRENT_TEST") or not shutil.which("claude"):
+        return []
+    try:
+        version = json.loads((VAULT / "mods" / "kuraka-panel" / ".claude-plugin" / "plugin.json").read_text())["version"]
+    except Exception:
+        return []
+    homes = {Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser()} if os.environ.get("CLAUDE_CONFIG_DIR") else set()
+    homes |= {Path.home() / ".claude", *Path.home().glob(".claude-*")}
+    out = []
+    for home in sorted(homes):
+        cache = home / "plugins" / "cache" / PANEL_MARKETPLACE / "kuraka-panel"
+        if not cache.is_dir() or (cache / version).is_dir():
+            continue
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(home)}
+        try:
+            subprocess.run(["claude", "plugin", "marketplace", "update", PANEL_MARKETPLACE], env=env,
+                           capture_output=True, timeout=60)
+            r = subprocess.run(["claude", "plugin", "update", PANEL_PLUGIN], env=env, capture_output=True,
+                               text=True, timeout=60)
+            ok = r.returncode == 0 and (cache / version).is_dir()
+        except Exception:
+            ok = False
+        out.append(f"{'✓' if ok else '⚠'} panel {version} en {home.name}"
+                   + ("" if ok else f" — corré: CLAUDE_CONFIG_DIR={home} claude plugin update {PANEL_PLUGIN}"))
+    return out
 
 
 def merge_claude_hook_settings(platform_dir: Path):
@@ -1164,6 +1199,14 @@ def main() -> int:
                                         else "quitado de .claude/settings.local.json (--panel lo vuelve a poner)"))
         elif isinstance(panel, str):
             print(f"   ⚠ panel no declarado: {panel}")
+        try:
+            panel_on = json.loads((platform_dir / "settings.local.json").read_text(encoding="utf-8")) \
+                .get("enabledPlugins", {}).get(PANEL_PLUGIN) is True
+        except Exception:
+            panel_on = False
+        if panel_on:
+            for line in refresh_panel_caches():
+                print(f"   {line} (reiniciá Claude Code para cargarlo)")
 
     # Claude managed CLAUDE.md block: always-on evidence rule via @import
     if target_env == "claude" and want("rules"):

@@ -371,7 +371,9 @@ and `validar-pr`. Change it with `kuraka update --sin-fable` / `--fable`.
 
 **The Kuraka panel mod (`mods/kuraka-panel`) is declared per project by the mount**: `.claude/settings.local.json`
 gets `extraKnownMarketplaces.kuraka` (directory source `<vault>/mods`) + `enabledPlugins["kuraka-panel@kuraka"]`,
-so it loads in any Claude account without an install. `--sin-panel` sets it to false and later mounts keep that. Non-max plans rewrite only the agent `model:` line, inside
+so it loads in any Claude account without an install. `--sin-panel` sets it to false and later mounts keep that. Claude Code runs the panel from a cached copy keyed by its version: **any change to the panel's
+code bumps `mods/kuraka-panel/.claude-plugin/plugin.json` version and rewrites `content-hash.json`** (a vault test
+enforces it), and the mount updates every account whose cache lacks that version (`refresh_panel_caches`). Non-max plans rewrite only the agent `model:` line, inside
 `kuraka_common.render_for_platform` — the same function the mount manifest hashes — and
 the plan is recorded in the manifest (`claude_plan`, `claude_plan_models`), so
 `detect_overrides` compares against that plan's render and a pro mount never reads as

@@ -593,3 +593,24 @@ def test_directo_asks_which_data_decides_in_the_first_batch():
     text = (VAULT / "skills" / "kuraka-directo.md").read_text(encoding="utf-8")
     assert "**Which data decides?**" in text and "sibling tickets" in text
     assert "never prefix your commands" in text
+
+
+def test_panel_version_moves_with_its_code():
+    """Claude Code runs the panel from a cached copy keyed by version: a code change without a version bump never
+    reaches the user (0.1.0 stayed cached through three fixes). Changed the code? Bump plugin.json `version` and
+    rewrite content-hash.json (version + sha256 of hooks/* and types/*)."""
+    import hashlib
+    m = VAULT / "mods" / "kuraka-panel"
+    h = hashlib.sha256()
+    for f in sorted([*m.glob("hooks/*"), *m.glob("types/*")]):
+        if f.name.startswith("._"):
+            continue
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    version = json.loads((m / ".claude-plugin" / "plugin.json").read_text())["version"]
+    rec = json.loads((m / ".claude-plugin" / "content-hash.json").read_text())
+    if rec["sha256"] != h.hexdigest():
+        assert rec["version"] != version, (
+            "el código del panel cambió sin subir la versión: subí plugin.json version y regenerá content-hash.json")
+        raise AssertionError("regenerá content-hash.json con la versión nueva")
+    assert rec["version"] == version

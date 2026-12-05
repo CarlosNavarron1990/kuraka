@@ -27,6 +27,12 @@ que con la N = la integración funcionó.
 
 ## Sin publicar (pendiente de bump por `/kuraka-harvest`)
 
+- **El panel nunca se actualizaba (2026-12-04)**: Claude Code corre el plugin desde una copia en
+  `<config>/plugins/cache/kuraka/kuraka-panel/<versión>/` y solo la renueva cuando cambia la versión; quedó en 0.1.0
+  en las dos cuentas del usuario mientras el botón Aprobar y los conteos de revisores se arreglaban en el vault. Panel
+  0.2.0; el montaje (`refresh_panel_caches`) corre `claude plugin marketplace update` + `plugin update` en cada cuenta
+  con la copia vieja; `tests-vault` falla si el código del panel cambia sin subir su versión (`content-hash.json`).
+
 - **Panel: los revisores muestran su avance (guai-azure 3964, 2026-12-04)**: cada tarjeta dice su ronda (`r2` toma el
   lugar de la primera), cuántas observaciones dejó por severidad («12 obs · 2 bloq 6 imp 4 men», leídas del resumen del
   veredicto, de la tabla de hallazgos o de los ítems `**B1.`) y cuántas van resueltas, leídas de la tabla nueva del REQ
